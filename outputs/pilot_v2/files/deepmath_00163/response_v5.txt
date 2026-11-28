@@ -1,0 +1,90 @@
+**Problem:** Given a segment $AB$, construct a point $C$ on the segment $AB$ using only a straightedge and compass such that $\frac{AC}{CB} = \frac{\phi}{2}$, where $\phi$ is the golden ratio.
+
+**Analysis:**
+Let $L = AB$. We seek a point $C$ on $AB$ such that $\frac{AC}{CB} = \frac{\phi}{2}$.
+Since $C$ lies on $AB$, we have $AC + CB = L$, which implies $CB = L - AC$.
+Substituting this into the ratio equation:
+$$ \frac{AC}{L - AC} = \frac{\phi}{2} $$
+Solving for $AC$:
+$$ 2 AC = \phi (L - AC) $$
+$$ 2 AC = \phi L - \phi AC $$
+$$ AC (2 + \phi) = \phi L $$
+$$ AC = \frac{\phi}{2 + \phi} L $$
+
+Recall that $\phi = \frac{1+\sqrt{5}}{2}$. Let's simplify the coefficient $\frac{\phi}{2 + \phi}$:
+$$ \frac{\phi}{2 + \phi} = \frac{\frac{1+\sqrt{5}}{2}}{2 + \frac{1+\sqrt{5}}{2}} = \frac{1+\sqrt{5}}{4 + 1 + \sqrt{5}} = \frac{1+\sqrt{5}}{5 + \sqrt{5}} $$
+Rationalizing the denominator:
+$$ \frac{1+\sqrt{5}}{5 + \sqrt{5}} \cdot \frac{5 - \sqrt{5}}{5 - \sqrt{5}} = \frac{5 - \sqrt{5} + 5\sqrt{5} - 5}{25 - 5} = \frac{4\sqrt{5}}{20} = \frac{\sqrt{5}}{5} = \frac{1}{\sqrt{5}} $$
+Thus, the problem reduces to constructing a point $C$ on $AB$ such that:
+$$ AC = \frac{AB}{\sqrt{5}} $$
+
+**Construction Strategy:**
+We can construct the length $\frac{AB}{\sqrt{5}}$ using the geometric mean property in a right triangle.
+Consider a right triangle with legs of length $AB$ and $2AB$. Its hypotenuse will have length $\sqrt{AB^2 + (2AB)^2} = AB\sqrt{5}$.
+In a right triangle, the projection of a leg onto the hypotenuse is equal to the square of that leg divided by the hypotenuse.
+If we take the leg of length $AB$, its projection onto the hypotenuse will be:
+$$ \frac{AB^2}{AB\sqrt{5}} = \frac{AB}{\sqrt{5}} $$
+This is exactly the length we need for $AC$.
+
+**Detailed Construction Steps:**
+
+1.  **Construct a perpendicular at $B$:**
+    Draw the line containing segment $AB$. At point $B$, construct a line perpendicular to $AB$. Let this perpendicular line be $p$.
+
+2.  **Construct a segment of length $2AB$ on the perpendicular:**
+    *   Set the compass width to the length of segment $AB$.
+    *   With the compass point at $B$, draw an arc intersecting the perpendicular line $p$ at a point $E$. (So, $BE = AB$).
+    *   Move the compass point to $E$ and, keeping the same width ($AB$), draw an arc intersecting the line $p$ at a point $D$ such that $E$ lies between $B$ and $D$.
+    *   Now, the segment $BD$ has length $2AB$.
+
+3.  **Form the right triangle:**
+    Draw the segment connecting $A$ and $D$.
+    Triangle $ABD$ is a right-angled triangle with the right angle at $B$.
+    *   Leg $AB = L$
+    *   Leg $BD = 2L$
+    *   Hypotenuse $AD = \sqrt{L^2 + (2L)^2} = L\sqrt{5}$
+
+4.  **Drop the altitude from the right angle:**
+    Construct the perpendicular from point $B$ to the hypotenuse $AD$. Let $F$ be the foot of this perpendicular (the intersection of the altitude and $AD$).
+
+5.  **Transfer the length to segment $AB$:**
+    *   Measure the length of segment $AF$ with the compass.
+    *   Place the compass point at $A$ and draw an arc that intersects the segment $AB$.
+    *   Let $C$ be the intersection point on the segment $AB$.
+
+**Proof:**
+
+1.  **Length of Hypotenuse:**
+    In $\triangle ABD$, $\angle ABD = 90^\circ$, $AB = L$, and $BD = 2L$.
+    By the Pythagorean theorem:
+    $$ AD = \sqrt{AB^2 + BD^2} = \sqrt{L^2 + (2L)^2} = \sqrt{5L^2} = L\sqrt{5} $$
+
+2.  **Length of Projection $AF$:**
+    Consider $\triangle ABF$ and $\triangle ADB$.
+    *   $\angle AFB = 90^\circ$ (by construction of the altitude).
+    *   $\angle ABD = 90^\circ$ (by construction).
+    *   $\angle A$ is common to both triangles.
+    Therefore, $\triangle ABF \sim \triangle ADB$ by AA similarity.
+    
+    From the similarity, the ratio of corresponding sides is equal:
+    $$ \frac{AF}{AB} = \frac{AB}{AD} $$
+    Solving for $AF$:
+    $$ AF = \frac{AB^2}{AD} = \frac{L^2}{L\sqrt{5}} = \frac{L}{\sqrt{5}} $$
+
+3.  **Verification of the Ratio:**
+    By construction, $AC = AF = \frac{L}{\sqrt{5}}$.
+    Since $C$ lies on $AB$, $CB = AB - AC = L - \frac{L}{\sqrt{5}} = L \left( 1 - \frac{1}{\sqrt{5}} \right) = L \left( \frac{\sqrt{5}-1}{\sqrt{5}} \right)$.
+    
+    Now, calculate the ratio $\frac{AC}{CB}$:
+    $$ \frac{AC}{CB} = \frac{\frac{L}{\sqrt{5}}}{L \left( \frac{\sqrt{5}-1}{\sqrt{5}} \right)} = \frac{1}{\sqrt{5}-1} $$
+    
+    Rationalize the denominator:
+    $$ \frac{1}{\sqrt{5}-1} \cdot \frac{\sqrt{5}+1}{\sqrt{5}+1} = \frac{\sqrt{5}+1}{5-1} = \frac{\sqrt{5}+1}{4} $$
+    
+    Since $\phi = \frac{1+\sqrt{5}}{2}$, we have:
+    $$ \frac{\phi}{2} = \frac{1}{2} \left( \frac{1+\sqrt{5}}{2} \right) = \frac{1+\sqrt{5}}{4} $$
+    
+    Thus, $\frac{AC}{CB} = \frac{\phi}{2}$.
+
+**Conclusion:**
+The point $C$ constructed as described satisfies the condition $\frac{AC}{CB} = \frac{\phi}{2}$.

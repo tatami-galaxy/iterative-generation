@@ -1,0 +1,27 @@
+To compute the limit
+\[ \lim_{n \to \infty}\left(\frac {\sqrt[n]{a} + \sqrt[n]{b}}{2}\right)^{n} \]
+where \(a, b > 0\), we can analyze the asymptotic behavior of the base of the exponent.
+
+Let \( L \) be the limit. We can rewrite the expression using the exponential function:
+\[ \left(\frac {a^{1/n} + b^{1/n}}{2}\right)^{n} = \exp\left( n \ln\left(\frac {a^{1/n} + b^{1/n}}{2}\right) \right) \]
+
+First, we expand \( a^{1/n} \) and \( b^{1/n} \) using the Taylor series for \( e^x \) near \( x=0 \). Since \( a^{1/n} = e^{\frac{\ln a}{n}} \) and \( b^{1/n} = e^{\frac{\ln b}{n}} \), as \( n \to \infty \):
+\[ a^{1/n} = 1 + \frac{\ln a}{n} + O\left(\frac{1}{n^2}\right) \]
+\[ b^{1/n} = 1 + \frac{\ln b}{n} + O\left(\frac{1}{n^2}\right) \]
+
+Substituting these into the average:
+\[ \frac {a^{1/n} + b^{1/n}}{2} = \frac {1 + \frac{\ln a}{n} + 1 + \frac{\ln b}{n} + O\left(\frac{1}{n^2}\right)}{2} = 1 + \frac{\ln a + \ln b}{2n} + O\left(\frac{1}{n^2}\right) \]
+
+Let \( A = \frac{\ln a + \ln b}{2} \). The expression inside the logarithm is \( 1 + \frac{A}{n} + O\left(\frac{1}{n^2}\right) \). Using the expansion \( \ln(1+x) = x + O(x^2) \) for small \( x \):
+\[ \ln\left(\frac {a^{1/n} + b^{1/n}}{2}\right) = \ln\left(1 + \frac{A}{n} + O\left(\frac{1}{n^2}\right)\right) = \frac{A}{n} + O\left(\frac{1}{n^2}\right) \]
+
+Now, multiply by \( n \):
+\[ n \ln\left(\frac {a^{1/n} + b^{1/n}}{2}\right) = n \left( \frac{A}{n} + O\left(\frac{1}{n^2}\right) \right) = A + O\left(\frac{1}{n}\right) \]
+
+Taking the limit as \( n \to \infty \):
+\[ \lim_{n \to \infty} n \ln\left(\frac {a^{1/n} + b^{1/n}}{2}\right) = A = \frac{\ln a + \ln b}{2} \]
+
+Finally, exponentiating the result:
+\[ L = \exp\left( \frac{\ln a + \ln b}{2} \right) = \exp\left( \frac{\ln(ab)}{2} \right) = \sqrt{ab} \]
+
+Thus, the limit is \( \sqrt{ab} \).

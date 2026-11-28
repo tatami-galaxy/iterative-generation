@@ -1,0 +1,5 @@
+**Plan:**
+1. Set up the equation $f(x) = -41$ as $x^5 + x^3 + x + 1 = -41$.
+2. Rearrange to form the polynomial equation $x^5 + x^3 + x + 42 = 0$.
+3. Identify the integer root $x = -2$ by substitution.
+4. Conclude that $f^{-1}(-41) = -2$ based on the one-to-one property.

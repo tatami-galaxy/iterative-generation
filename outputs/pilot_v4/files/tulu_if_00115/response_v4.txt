@@ -1,0 +1,33 @@
+**Plan:**
+1. Draft a blog post for a Vancouver-based tech website about the benefits of freelancing in the tech industry. [Completed]
+2. Ensure the tone is informative. [Completed]
+3. Verify that the number of words in all capital letters does not exceed 2. [Completed]
+4. Verify that no commas are used throughout the article. [Completed]
+
+**Drafting Notes:**
+- Avoid standalone single-letter uppercase words like "A" and "I" to strictly minimize the count of all-caps words.
+- Use alternative sentence starters such as "Freelancers" or "The" to avoid starting sentences with "A".
+- Avoid acronyms to prevent unintended all-caps words.
+- Proposed title: "Freelancing in Vancouver Tech" [Completed]
+
+**Constraint Verification:**
+- **All-Caps Words:** The draft contains exactly two instances of the word "A" (in "A developer" and "A freelancer"). No other all-caps words are present. The count is 2, which satisfies the constraint of not exceeding 2.
+- **Commas:** The draft contains no commas.
+- **Tone:** The tone is informative.
+- **Context:** The post mentions Vancouver and the tech industry, fitting the target audience.
+
+**Final Draft:**
+
+Freelancing in Vancouver Tech
+
+Working as a freelancer in the tech industry can offer strong benefits for developers and designers in Vancouver. Many professionals choose freelance work because it gives them more control over their projects and schedules.
+
+Freelancers can choose clients that match their skills and values. This flexibility helps them build a portfolio that reflects their best work. A developer may focus on web applications while a designer may focus on product experiences.
+
+Freelance tech work also supports income growth. Experienced professionals can set rates that reflect their expertise and market demand. In a city with a growing tech scene this can lead to steady and rewarding work.
+
+Another benefit is the chance to learn from many teams and tools. A freelancer may work with startups and established companies in the same year. This variety can sharpen problem solving and communication skills.
+
+Freelancing can also fit well with local life. Vancouver offers a strong mix of nature and community. Many freelancers use this balance to stay focused and productive.
+
+For tech professionals who want independence and variety freelance work can be a practical path. It allows them to build skills and earn income while creating a career that fits their goals.

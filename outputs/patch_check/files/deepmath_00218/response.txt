@@ -1,0 +1,60 @@
+**Step 1: Express $z$ in terms of $x$ and $y$**
+From the plane equation $2x + y + z - 2 = 0$, we solve for $z$:
+$$z = 2 - 2x - y$$
+
+**Step 2: Substitute into the cone equation**
+Substitute $z = 2 - 2x - y$ into the cone equation $x^2 + y^2 = z^2$:
+$$x^2 + y^2 = (2 - 2x - y)^2$$
+
+Expand the right-hand side:
+$$(2 - 2x - y)^2 = 4 + 4x^2 + y^2 - 8x - 4y + 4xy$$
+
+Set the equation and rearrange terms to form a quadratic equation in $x$ and $y$:
+$$x^2 + y^2 = 4 + 4x^2 + y^2 - 8x - 4y + 4xy$$
+$$3x^2 + 4xy - 8x - 4y + 4 = 0$$
+
+This is a conic section in the $xy$-plane. Since the mapping from $(x,y)$ to the plane is bijective, the type of conic section is determined by this equation.
+
+**Step 3: Classify the conic section**
+The general form of a conic section is $Ax^2 + Bxy + Cy^2 + Dx + Ey + F = 0$.
+Comparing coefficients:
+$A = 3$
+$B = 4$
+$C = 0$
+
+The discriminant is given by $\Delta = B^2 - 4AC$.
+$$\Delta = 4^2 - 4(3)(0) = 16$$
+
+Since $\Delta > 0$, the conic section is a **hyperbola**.
+
+**Step 4: Verify non-degeneracy**
+To ensure the conic is not degenerate (e.g., a pair of lines), we compute the determinant of the associated $3 \times 3$ matrix:
+$$
+\begin{vmatrix}
+A & B/2 & D/2 \\
+B/2 & C & E/2 \\
+D/2 & E/2 & F
+\end{vmatrix}
+=
+\begin{vmatrix}
+3 & 2 & -4 \\
+2 & 0 & -2 \\
+-4 & -2 & 4
+\end{vmatrix}
+$$
+
+Calculating the determinant:
+$$
+\begin{aligned}
+\det &= 3 \begin{vmatrix} 0 & -2 \\ -2 & 4 \end{vmatrix} - 2 \begin{vmatrix} 2 & -2 \\ -4 & 4 \end{vmatrix} + (-4) \begin{vmatrix} 2 & 0 \\ -4 & -2 \end{vmatrix} \\
+&= 3(0 - 4) - 2(8 - 8) - 4(-4 - 0) \\
+&= 3(-4) - 2(0) - 4(-4) \\
+&= -12 - 0 + 16 \\
+&= 4
+\end{aligned}
+$$
+
+Since the determinant is non-zero ($4 \neq 0$), the conic section is non-degenerate.
+
+**Conclusion**
+The intersection of the plane and the cone is a **hyperbola**.

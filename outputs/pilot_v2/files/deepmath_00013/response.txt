@@ -1,0 +1,3 @@
+A field that properly contains the complex numbers $\mathbb{C}$ is the field of rational functions in one variable over $\mathbb{C}$, denoted $\mathbb{C}(x)$.
+
+This field consists of all quotients $\frac{p(x)}{q(x)}$ where $p(x)$ and $q(x)$ are polynomials with complex coefficients and $q(x) \neq 0$. The field $\mathbb{C}$ is embedded in $\mathbb{C}(x)$ as the set of constant rational functions. Since the indeterminate $x$ is an element of $\mathbb{C}(x)$ but not an element of $\mathbb{C}$, $\mathbb{C}(x)$ is a proper extension of $\mathbb{C}$.

@@ -1,0 +1,4 @@
+**Plan:**
+1. Express $z$ in terms of $x$ and $y$ from the plane equation. [TBD]
+2. Substitute into the cone equation and simplify the resulting quadratic form. [TBD]
+3. Classify the conic section using the discriminant. [TBD]

@@ -1,0 +1,14 @@
+**Plan:**
+1. Define the problem constraints: Find the maximum length $n$ of a geometric progression $a, ar, ar^2, \dots, ar^{n-1}$ where all terms are integers in the set $\{100, 101, \dots, 1000\}$ and the common ratio $r > 1$.
+2. Analyze the properties of the ratio $r$. Since the terms are integers, $r$ must be rational. Let $r = p/q$ in lowest terms.
+3. Determine the form of the terms to ensure they remain integers.
+4. Establish bounds on the first term $a$ and the ratio $r$ based on the interval $[100, 1000]$.
+   - Since $x_0 \ge 100$ and $x_{n-1} \le 1000$, we have $r^{n-1} \le 10$.
+   - This implies $r \le 10^{1/(n-1)}$.
+   - Specific bounds for potential lengths:
+     - For $n=5$, $r \le 10^{1/4} \approx 1.778$.
+     - For $n=6$, $r \le 10^{1/5} \approx 1.585$.
+     - For $n=7$, $r \le 10^{1/6} \approx 1.468$.
+     - For $n=8$, $r \le 10^{1/7} \approx 1.291$.
+     - For $n=9$, $r \le 10^{1/8} \approx 1.259$.
+5. Test possible lengths $n$ starting from the largest plausible value to find the maximum.

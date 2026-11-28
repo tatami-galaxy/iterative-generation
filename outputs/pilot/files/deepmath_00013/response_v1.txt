@@ -1,0 +1,3 @@
+A field that properly contains the complex numbers $\mathbb{C}$ is the field of rational functions in one variable with coefficients in $\mathbb{C}$, denoted as $\mathbb{C}(x)$.
+
+In this field, $x$ is an indeterminate (a transcendental element). While $\mathbb{C}$ is a subfield of $\mathbb{C}(x)$, the element $x$ is not in $\mathbb{C}$, making $\mathbb{C}(x)$ a proper extension of $\mathbb{C}$.

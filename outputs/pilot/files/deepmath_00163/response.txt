@@ -1,0 +1,171 @@
+**Construction of point \(C\) on \(AB\) such that \(\frac{AC}{CB} = \frac{\phi}{2}\)**
+
+Let \(AB = L\). We need \(AC = x\) such that
+\[
+\frac{x}{L-x} = \frac{\phi}{2}.
+\]
+Solving:
+\[
+2x = \phi(L-x) \implies x(2+\phi) = \phi L \implies x = \frac{\phi}{2+\phi}L.
+\]
+Using \(\phi = \frac{1+\sqrt5}{2}\), one can verify
+\[
+\frac{\phi}{2+\phi} = \frac{1}{\sqrt5}.
+\]
+Therefore,
+\[
+AC = \frac{1}{\sqrt5}AB.
+\]
+
+So the problem reduces to constructing a point \(C\) on \(AB\) such that
+\[
+AC:AB = 1:\sqrt5.
+\]
+
+---
+
+### Straightedge-and-compass construction
+
+1. **Bisect \(AB\).**  
+   Let \(M\) be the midpoint of \(AB\). Then
+   \[
+   AM = MB = \frac{L}{2}.
+   \]
+
+2. **Construct a perpendicular to \(AB\) at \(A\).**
+
+3. **On this perpendicular, mark a point \(P\) such that \(AP = AM = \frac{L}{2}\).**  
+   This can be done by copying the length \(AM\) with the compass.
+
+4. **Draw segment \(PB\).**  
+   In right triangle \(APB\),
+   \[
+   PB = \sqrt{AP^2 + AB^2}
+       = \sqrt{\left(\frac{L}{2}\right)^2 + L^2}
+       = \sqrt{\frac{L^2}{4} + L^2}
+       = \frac{L\sqrt5}{2}.
+   \]
+   Hence
+   \[
+   \frac{AP}{PB} = \frac{L/2}{L\sqrt5/2} = \frac{1}{\sqrt5}.
+   \]
+
+5. **Construct \(AC\) using similar triangles.**  
+   Draw a ray from \(P\) making an arbitrary angle with \(PB\). On this ray, mark a point \(Q\) such that
+   \[
+   PQ = PB.
+   \]
+   Then draw a ray from \(Q\) parallel to \(PB\).  
+   Wait — a cleaner similar-triangle construction is:
+
+   - Draw a ray from \(P\) not parallel to \(AB\).
+   - On this ray, mark a point \(Q\) such that \(PQ = PB\).
+   - Draw segment \(QB\).
+   - Through \(A\), draw a line parallel to \(QB\), meeting \(PQ\) at \(R\).
+   - Then triangles \(PAR\) and \(PBQ\) are similar, so
+     \[
+     \frac{AR}{AQ} = \frac{AP}{PB} = \frac{1}{\sqrt5}.
+     \]
+     But this gives a segment \(AR\), not directly \(AC\).
+
+A more direct method:
+
+5. **Use the ratio \(AP:PB = 1:\sqrt5\).**  
+   Since \(AP/PB = 1/\sqrt5\), we can transfer this ratio to segment \(AB\) by similar triangles.
+
+   - Draw a ray from \(A\) making an arbitrary angle with \(AB\).
+   - On this ray, mark a point \(U\) such that \(AU = AP = L/2\).
+   - Continue the ray and mark \(V\) such that \(UV = PB = L\sqrt5/2\).
+   - Draw segment \(VB\).
+   - Through \(U\), draw a line parallel to \(VB\), meeting \(AB\) at \(C\).
+
+   Then by similar triangles,
+   \[
+   \frac{AC}{AB} = \frac{AU}{AV}
+   = \frac{AP}{AP+PB}.
+   \]
+   But \(AP+PB = \frac{L}{2} + \frac{L\sqrt5}{2} = \frac{L(1+\sqrt5)}{2} = \phi L\).
+   So
+   \[
+   \frac{AC}{AB} = \frac{L/2}{\phi L} = \frac{1}{2\phi}.
+   \]
+   Since \(\phi^2 = \phi+1\), we have \(1/\phi = \phi-1\), and
+   \[
+   \frac{1}{2\phi} = \frac{\phi-1}{2}.
+   \]
+   This is not \(1/\sqrt5\). So that construction is not correct.
+
+Let's use a standard fourth-proportional construction.
+
+We know
+\[
+AC = \frac{AP}{PB} \cdot AB.
+\]
+So construct the fourth proportional to \(PB, AP, AB\):
+\[
+PB : AP = AB : AC.
+\]
+Equivalently,
+\[
+AC = \frac{AP \cdot AB}{PB}.
+\]
+Since \(AP/PB = 1/\sqrt5\), this gives \(AC = AB/\sqrt5\).
+
+**Correct similar-triangle construction:**
+
+5. Draw a ray from \(A\) making an arbitrary angle with \(AB\).
+6. On this ray, mark a point \(U\) such that \(AU = PB = \frac{L\sqrt5}{2}\).
+7. On the same ray, mark a point \(V\) such that \(AV = AP = \frac{L}{2}\).
+   Since \(AP < PB\), \(V\) lies between \(A\) and \(U\).
+8. Draw segment \(UB\).
+9. Through \(V\), draw a line parallel to \(UB\), meeting \(AB\) at \(C\).
+
+Then triangles \(AVC\) and \(AUB\) are similar, so
+\[
+\frac{AC}{AB} = \frac{AV}{AU} = \frac{AP}{PB} = \frac{1}{\sqrt5}.
+\]
+Thus
+\[
+AC = \frac{AB}{\sqrt5}.
+\]
+
+10. The required point is \(C\).
+
+---
+
+### Verification
+
+Let \(AB = L\). From the construction,
+\[
+AC = \frac{L}{\sqrt5}.
+\]
+Then
+\[
+CB = L - \frac{L}{\sqrt5}
+   = L\left(1 - \frac{1}{\sqrt5}\right)
+   = L\left(\frac{\sqrt5-1}{\sqrt5}\right).
+\]
+Therefore,
+\[
+\frac{AC}{CB}
+= \frac{L/\sqrt5}{L(\sqrt5-1)/\sqrt5}
+= \frac{1}{\sqrt5-1}.
+\]
+Rationalizing,
+\[
+\frac{1}{\sqrt5-1}
+= \frac{\sqrt5+1}{4}.
+\]
+But
+\[
+\frac{\phi}{2}
+= \frac{1+\sqrt5}{4}.
+\]
+Hence
+\[
+\frac{AC}{CB} = \frac{\phi}{2}.
+\]
+
+So the constructed point \(C\) satisfies the required condition.
+</draft>
+<file_sync>response.txt updated (version 2, 1186 words).</file_sync>

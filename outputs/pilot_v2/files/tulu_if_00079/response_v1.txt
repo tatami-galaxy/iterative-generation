@@ -1,0 +1,1 @@
+"Please provide the customer feedback emails or text, and I can count the frequency of each capital letter (A-Z)."

@@ -1,0 +1,32 @@
+To determine the type of conic section formed by the intersection of the plane \(2x + y + z - 2 = 0\) and the cone \(x^2 + y^2 = z^2\), we will:
+
+1.  Express \(z\) in terms of \(x\) and \(y\) using the plane equation.
+2.  Substitute this expression into the cone equation to obtain a quadratic equation in \(x\) and \(y\).
+3.  Analyze the discriminant of the resulting quadratic form to classify the conic section.
+
+**Step 1: Express \(z\) in terms of \(x\) and \(y\)**
+From the plane equation:
+\[ z = 2 - 2x - y \]
+
+**Step 2: Substitute into the cone equation**
+Substitute \(z = 2 - 2x - y\) into \(x^2 + y^2 = z^2\):
+\[ x^2 + y^2 = (2 - 2x - y)^2 \]
+
+**Step 3: Expand and simplify**
+\[ x^2 + y^2 = 4 + 4x^2 + y^2 - 8x - 4y + 4xy \]
+\[ 0 = 3x^2 + 4xy - 8x - 4y + 4 \]
+
+**Step 4: Classify the conic section**
+The general form of a conic section is \(Ax^2 + Bxy + Cy^2 + Dx + Ey + F = 0\).
+Comparing coefficients:
+\(A = 3\)
+\(B = 4\)
+\(C = 0\)
+
+The discriminant is given by \(\Delta = B^2 - 4AC\).
+\[ \Delta = 4^2 - 4(3)(0) = 16 \]
+
+Since \(\Delta > 0\), the conic section is a **hyperbola**.
+
+**Final Answer:**
+The intersection is a **hyperbola**.

@@ -1,0 +1,23 @@
+**Plan:**
+1. Define the problem constraints: Find the maximum length $n$ of a geometric progression $a, ar, ar^2, \dots, ar^{n-1}$ where all terms are integers in the set $\{100, 101, \dots, 1000\}$ and the common ratio $r > 1$.
+2. Analyze the properties of the ratio $r$. Since the terms are integers, $r$ must be rational. Let $r = p/q$ in lowest terms.
+3. Determine the form of the terms to ensure they remain integers.
+   - For all $k=0, \dots, n-1$, the term $a(p/q)^k$ must be an integer.
+   - Since $\gcd(p,q)=1$, $q^k$ must divide $a$ for all $k$, which implies $q^{n-1}$ divides $a$.
+   - Let $a = b q^{n-1}$ for some integer $b \ge 1$.
+   - The terms of the progression are then $x_k = b p^k q^{n-1-k}$ for $k=0, \dots, n-1$.
+4. Establish bounds on the parameters $b, p, q$ based on the interval $[100, 1000]$.
+   - The first term is $x_0 = b q^{n-1}$ and the last term is $x_{n-1} = b p^{n-1}$.
+   - The conditions are:
+     $$100 \le b q^{n-1}$$
+     $$b p^{n-1} \le 1000$$
+   - Since $p > q \ge 1$ and $\gcd(p,q)=1$, we need to find integers satisfying these inequalities to maximize $n$.
+5. Test possible lengths $n$ starting from the largest plausible value to find the maximum.
+   - The existence of an integer $b$ requires $\lceil 100/q^{n-1} \rceil \le \lfloor 1000/p^{n-1} \rfloor$.
+   - A necessary condition derived from the bounds is $(p/q)^{n-1} \le 10$.
+   - **Case $q=1$**:
+     - The terms are $b, bp, \dots, bp^{n-1}$.
+     - Constraints: $b \ge 100$ and $b p^{n-1} \le 1000$, which implies $p^{n-1} \le 10$.
+     - If $p=2$: $2^{n-1} \le 10 \implies n-1 \le 3 \implies n \le 4$.
+     - If $p=3$: $3^{n-1} \le 10 \implies n-1 \le 1 \implies n \le 2$ (Note: $3^1=3, 3^2=9, 3^3=27$, so max exponent is 2? Wait, $3^2=9 \le 10$, so $n-1 \le 2 \implies n \le 3$. Correction: $3^2=9 \le 10$, so $n-1$ can be 2. Thus $n \le 3$).
+   - **Case $q > 1$**: [TBD]

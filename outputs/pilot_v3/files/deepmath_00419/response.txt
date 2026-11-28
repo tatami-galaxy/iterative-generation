@@ -1,0 +1,16 @@
+To find \( f^{-1}(-41) \) for the function \( f(x) = x^5 + x^3 + x + 1 \), we must determine the value of \( x \) such that \( f(x) = -41 \).
+
+1.  Set up the equation:
+    \[ x^5 + x^3 + x + 1 = -41 \]
+2.  Rearrange into standard polynomial form:
+    \[ x^5 + x^3 + x + 42 = 0 \]
+3.  Identify potential integer roots using the Rational Root Theorem (factors of 42):
+    \[ \pm 1, \pm 2, \pm 3, \pm 6, \pm 7, \pm 14, \pm 21, \pm 42 \]
+4.  Test candidate values to find the root:
+    Since the constant term is positive and the leading coefficient is positive, we look for negative roots.
+    Testing \( x = -2 \):
+    \[ (-2)^5 + (-2)^3 + (-2) + 42 = -32 - 8 - 2 + 42 = -42 + 42 = 0 \]
+    Since \( x = -2 \) is a root, \( f(-2) = -41 \).
+
+Because the function is assumed to be one-to-one, the inverse function is well-defined and unique. Therefore:
+\[ f^{-1}(-41) = -2 \]

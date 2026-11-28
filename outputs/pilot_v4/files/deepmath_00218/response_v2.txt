@@ -1,0 +1,26 @@
+**Plan:**
+1. Identify the geometric properties of the cone $x^2 + y^2 = z^2$, specifically its axis and half-angle.
+2. Determine the orientation of the plane $2x + y + z - 2 = 0$ relative to the cone's axis.
+3. Compare the angle between the plane and the cone's axis with the cone's half-angle to classify the conic section.
+
+**Execution:**
+1. **Cone Properties:**
+   - The cone $x^2 + y^2 = z^2$ is a right circular cone with its axis along the $z$-axis (direction vector $\mathbf{a} = (0,0,1)$).
+   - The half-angle $\alpha$ of the cone is the angle between a generator and the axis. Since the slope of the generator in the $rz$-plane is 1, $\alpha = \arctan(1) = 45^\circ$.
+
+2. **Plane Orientation:**
+   - The normal vector to the plane $2x + y + z - 2 = 0$ is $\mathbf{n} = (2, 1, 1)$.
+   - Let $\beta$ be the angle between the cone's axis and the plane. The relationship is given by $\sin \beta = \frac{|\mathbf{a} \cdot \mathbf{n}|}{|\mathbf{a}| |\mathbf{n}|}$.
+   - Calculation:
+     - $\mathbf{a} \cdot \mathbf{n} = (0)(2) + (0)(1) + (1)(1) = 1$.
+     - $|\mathbf{a}| = 1$.
+     - $|\mathbf{n}| = \sqrt{2^2 + 1^2 + 1^2} = \sqrt{6}$.
+     - $\sin \beta = \frac{1}{\sqrt{6}}$.
+   - Therefore, $\beta = \arcsin\left(\frac{1}{\sqrt{6}}\right) \approx 24.09^\circ$.
+
+3. **Classification:**
+   - Compare $\beta$ and $\alpha$:
+     - $\beta \approx 24.09^\circ$
+     - $\alpha = 45^\circ$
+   - Since $\beta < \alpha$, the plane is less steep relative to the axis than the cone's generators.
+   - [TBD] Determine the specific conic section type based on $\beta < \alpha$.

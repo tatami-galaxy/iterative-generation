@@ -1,0 +1,24 @@
+The integral $\int_{0}^{\infty} \frac{x^{n}}{(1+x)^{m}}dx$ converges if and only if $m > n + 1$.
+
+**Proof:**
+
+We split the integral into two parts: $\int_{0}^{1} \frac{x^{n}}{(1+x)^{m}}dx$ and $\int_{1}^{\infty} \frac{x^{n}}{(1+x)^{m}}dx$.
+
+1.  **Convergence near $x=0$:**
+    For $0 < x < 1$, we have $1 \le 1+x \le 2$. Since $m \ge 0$, it follows that $(1+x)^m \ge 1$. Therefore:
+    $$ \frac{x^n}{(1+x)^m} \le x^n $$
+    The integral $\int_0^1 x^n \, dx$ converges for all $n \ge 0$. By the comparison test, the integral converges near $x=0$ for all $n \ge 0$.
+
+2.  **Convergence near $x \to \infty$:**
+    For $x \ge 1$, we have $1+x \le 2x$. Since $m \ge 0$, $(1+x)^m \le (2x)^m = 2^m x^m$. This implies:
+    $$ \frac{x^n}{(1+x)^m} \ge \frac{x^n}{2^m x^m} = 2^{-m} x^{n-m} $$
+    If $n-m \ge -1$, the integral $\int_1^{\infty} x^{n-m} \, dx$ diverges. By the comparison test, the original integral diverges in this case.
+    
+    Conversely, if $n-m < -1$, we use the bound $1+x \ge x$ for $x \ge 1$. This gives $(1+x)^m \ge x^m$, so:
+    $$ \frac{x^n}{(1+x)^m} \le \frac{x^n}{x^m} = x^{n-m} $$
+    Since $n-m < -1$, the integral $\int_1^{\infty} x^{n-m} \, dx$ converges. By the comparison test, the original integral converges in this case.
+    
+    Thus, the integral converges near $x \to \infty$ if and only if $n-m < -1$, which is equivalent to $m > n + 1$.
+
+**Conclusion:**
+Combining the conditions from both limits, the integral converges if and only if $m > n + 1$.

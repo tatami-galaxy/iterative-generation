@@ -1,0 +1,32 @@
+**Problem:** Given a segment $AB$, construct a point $C$ on $AB$ such that $\frac{AC}{CB} = \frac{\phi}{2}$ using only a straightedge and compass.
+
+**Plan:**
+1.  **Analyze the Ratio:**
+    *   Recall $\phi = \frac{1+\sqrt{5}}{2}$.
+    *   The target ratio is $\frac{\phi}{2} = \frac{1+\sqrt{5}}{4}$.
+    *   Let $AB = L$. We need $AC = \frac{\phi}{2+\phi} L$.
+    *   Simplify the coefficient:
+        $$ \frac{\phi}{2+\phi} = \frac{\frac{1+\sqrt{5}}{2}}{2+\frac{1+\sqrt{5}}{2}} = \frac{1+\sqrt{5}}{5+\sqrt{5}} $$
+    *   Rationalize the denominator:
+        $$ \frac{1+\sqrt{5}}{5+\sqrt{5}} \cdot \frac{5-\sqrt{5}}{5-\sqrt{5}} = \frac{5 - \sqrt{5} + 5\sqrt{5} - 5}{25 - 5} = \frac{4\sqrt{5}}{20} = \frac{\sqrt{5}}{5} = \frac{1}{\sqrt{5}} $$
+    *   **Conclusion:** The problem reduces to constructing a point $C$ on $AB$ such that $AC = \frac{AB}{\sqrt{5}}$.
+
+2.  **Construction Strategy:**
+    *   **Geometric Insight:** Construct a right triangle with legs of length $AB$ and $2AB$. The hypotenuse will have length $\sqrt{AB^2 + (2AB)^2} = AB\sqrt{5}$.
+    *   **Projection Property:** In a right triangle with legs $a$ and $b$ and hypotenuse $c$, the projection of leg $a$ onto the hypotenuse is $\frac{a^2}{c}$.
+    *   **Application:** Setting $a = AB$ and $c = AB\sqrt{5}$, the projection length is $\frac{AB^2}{AB\sqrt{5}} = \frac{AB}{\sqrt{5}}$.
+    *   **Steps:**
+        1.  Construct a right triangle with legs $AB$ and $2AB$.
+        2.  Drop the altitude from the right angle to the hypotenuse.
+        3.  The segment of the hypotenuse adjacent to the leg of length $AB$ has length $\frac{AB}{\sqrt{5}}$.
+        4.  Transfer this length to segment $AB$ to locate point $C$.
+
+3.  **Detailed Construction Steps:**
+    *   Let $l$ be the line containing segment $AB$.
+    *   Construct a segment of length $2AB$ (e.g., by extending $AB$ to a point $B'$ such that $BB' = AB$, or by copying the length $AB$ twice on a new ray).
+    *   Construct a right triangle with one leg equal to $AB$ and the other leg equal to $2AB$.
+    *   [TBD] Specific compass/straightedge operations for the right triangle construction.
+    *   [TBD] Specific operations to drop the altitude and transfer the length.
+
+4.  **Proof:**
+    *   [TBD] Show that the constructed point $C$ satisfies the ratio condition.

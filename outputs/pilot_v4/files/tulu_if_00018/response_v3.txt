@@ -1,0 +1,25 @@
+**Plan:**
+1. Draft a comprehensive English article on the historical development of the separation of church and state in the United States. [TBD]
+2. Structure the English article into 6 sections, each marked "Section N," containing at least 6 sentences with notable events, key figures, and societal impacts. [TBD]
+   - **Section 1: Colonial foundations and early religious conflict (1600s-1770s).** [TBD]
+     - Key figures: Roger Williams, Anne Hutchinson.
+     - Key events: 1636 Rhode Island, 1689 Act of Toleration.
+     - Context: Virginia, Maryland, Massachusetts, Pennsylvania, New York.
+   - **Section 2: Revolutionary era and constitutional origins (1776-1791).** [TBD]
+     - Key figures: Jefferson, Madison, Franklin.
+     - Key events: Virginia Statute for Religious Freedom (1786), First Amendment (1791), Bill of Rights.
+   - **Section 3: Early republic and political debates (1790s-1830s).** [TBD]
+     - Key figures: Jefferson, Madison.
+     - Key events: "Wall of separation" letter (1802), Memorial and Remonstrance (1785), church tax/Baptist controversy.
+   - **Section 4: 19th-century expansion, nativism, and public education (1830s-1890s).** [TBD]
+     - Key topics: Public schools, Blaine Amendment (1875), Catholic opposition, nativism.
+   - **Section 5: 20th-century Supreme Court constitutionalization (1940s-1990s).** [TBD]
+     - Key figures: Justices Black, Brennan, Rehnquist.
+     - Key events: *Everson* (1947), *Engel* (1962), *Abington* (1963), *Lemon* (1971), *Wallace* (1984), *Lee* (1992), *Zelman* (2002).
+     - Societal impacts: Prayer in schools, vouchers.
+   - **Section 6: Contemporary pluralism, legal tests, and ongoing tensions (2000s-present).** [TBD]
+     - Key figures: Roberts, Kavanaugh, Gorsuch.
+     - Key events: *Masterpiece Cakeshop*, *303 Creative*, *Carson v. Makin*, *Trinity Lutheran*, *Town of Greece*, *Hosanna-Tabor*, *Burwell*.
+     - Societal impacts: Religious liberty vs. nondiscrimination, public funding, political discourse.
+3. Translate the entire English response into Spanish, maintaining the same structure and depth of information. [TBD]
+4. Ensure the Spanish sections are marked "Sección N" to reflect the translated structure. [TBD]

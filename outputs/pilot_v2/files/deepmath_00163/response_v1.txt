@@ -1,0 +1,16 @@
+**Problem:** Given a segment $AB$, construct a point $C$ on $AB$ such that $\frac{AC}{CB} = \frac{\phi}{2}$ using only a straightedge and compass.
+
+**Plan:**
+1.  **Analyze the Ratio:**
+    *   Recall $\phi = \frac{1+\sqrt{5}}{2}$.
+    *   The target ratio is $\frac{\phi}{2} = \frac{1+\sqrt{5}}{4}$.
+    *   Let $AB = L$. We need $AC = \frac{\phi}{2+\phi} L$.
+    *   Simplify the coefficient: $\frac{\phi}{2+\phi} = \frac{\frac{1+\sqrt{5}}{2}}{2+\frac{1+\sqrt{5}}{2}} = \frac{1+\sqrt{5}}{5+\sqrt{5}}$.
+    *   Rationalize or simplify further to find a constructible length relative to $AB$.
+
+2.  **Construction Strategy:**
+    *   [TBD] Determine a geometric construction for the length $AC$ based on $AB$.
+    *   [TBD] Verify constructibility (involving square roots).
+
+3.  **Proof:**
+    *   [TBD] Show that the constructed point $C$ satisfies the ratio condition.

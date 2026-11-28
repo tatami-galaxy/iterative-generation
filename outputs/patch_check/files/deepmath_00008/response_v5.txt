@@ -1,0 +1,57 @@
+**Answer: 6**
+
+The longest geometric progression with a common ratio greater than 1 that can be formed from the set $\{100, 101, \ldots, 1000\}$ has a length of **6**.
+
+### Step-by-Step Deduction
+
+**1. Form of the Geometric Progression**
+Let the geometric progression have length $n$ and common ratio $r > 1$. Since all terms are integers, the ratio $r$ must be rational. We can write $r = \frac{p}{q}$ in lowest terms, where $p$ and $q$ are positive integers with $p > q$ and $\gcd(p, q) = 1$.
+
+Let the first term be $a$. The terms of the progression are:
+$$ a, \frac{ap}{q}, \frac{ap^2}{q^2}, \ldots, \frac{ap^{n-1}}{q^{n-1}} $$
+For all terms to be integers, $q^i$ must divide $a$ for each $i = 0, 1, \ldots, n-1$. The strongest constraint is for the last term, which requires $q^{n-1}$ to divide $a$. Thus, we can write $a = b \cdot q^{n-1}$ for some integer $b$.
+
+Substituting this back into the expression for the $i$-th term ($x_i$), we get:
+$$ x_i = b \cdot p^i \cdot q^{n-1-i} $$
+The problem reduces to finding integers $b, p, q$ (with $p > q \ge 1$ and $\gcd(p, q) = 1$) and a length $n$ such that all terms $x_i$ lie within the interval $[100, 1000]$.
+
+**2. Bounding the Length $n$**
+Since the terms are increasing and all lie in $[100, 1000]$, the ratio of the last term to the first term is bounded:
+$$ \frac{x_{n-1}}{x_0} = r^{n-1} = \left(\frac{p}{q}\right)^{n-1} \le \frac{1000}{100} = 10 $$
+
+Let's test if a progression of length $n=7$ is possible.
+For $n=7$, the constraint becomes:
+$$ \left(\frac{p}{q}\right)^6 \le 10 \implies \frac{p}{q} \le 10^{1/6} $$
+We know that $1.5^6 = (3/2)^6 = \frac{729}{64} \approx 11.39$, which is greater than 10. Therefore, we must have:
+$$ \frac{p}{q} < 1.5 $$
+
+Now we analyze the possible integer values for $q$:
+*   **Case $q=1$**: Since $p > q$, $p \ge 2$. Then $\frac{p}{q} \ge 2$, which is not less than $1.5$. No solution.
+*   **Case $q=2$**: Since $p > q$, $p \ge 3$. Then $\frac{p}{q} \ge \frac{3}{2} = 1.5$, which is not strictly less than $1.5$. No solution.
+*   **Case $q \ge 3$**: Since $p > q$, $p \ge 4$. The last term of the progression is $x_6 = b \cdot p^6$. Since $b \ge 1$, we have $x_6 \ge 1 \cdot 4^6 = 4096$. However, all terms must be $\le 1000$. Thus, $4096 \le 1000$ is a contradiction. No solution.
+
+Since no valid integers $p, q, b$ exist for $n=7$, the maximum length must be less than 7.
+
+**3. Verifying Length $n=6$**
+We check if a progression of length 6 exists. For $n=6$, the constraint is:
+$$ \left(\frac{p}{q}\right)^5 \le 10 \implies \frac{p}{q} \le 10^{1/5} \approx 1.585 $$
+Let's try $q=2$ and $p=3$. The ratio is $\frac{3}{2} = 1.5$, and $1.5^5 = \frac{243}{32} \approx 7.59 \le 10$. This is a valid ratio.
+
+The terms are of the form $x_i = b \cdot 3^i \cdot 2^{5-i}$.
+*   First term: $x_0 = b \cdot 2^5 = 32b$. We need $32b \ge 100 \implies b \ge \lceil \frac{100}{32} \rceil = 4$.
+*   Last term: $x_5 = b \cdot 3^5 = 243b$. We need $243b \le 1000 \implies b \le \lfloor \frac{1000}{243} \rfloor = 4$.
+
+Thus, $b=4$ is the unique valid integer. Let's construct the progression:
+*   $x_0 = 4 \cdot 3^0 \cdot 2^5 = 4 \cdot 32 = 128$
+*   $x_1 = 4 \cdot 3^1 \cdot 2^4 = 4 \cdot 3 \cdot 16 = 192$
+*   $x_2 = 4 \cdot 3^2 \cdot 2^3 = 4 \cdot 9 \cdot 8 = 288$
+*   $x_3 = 4 \cdot 3^3 \cdot 2^2 = 4 \cdot 27 \cdot 4 = 432$
+*   $x_4 = 4 \cdot 3^4 \cdot 2^1 = 4 \cdot 81 \cdot 2 = 648$
+*   $x_5 = 4 \cdot 3^5 \cdot 2^0 = 4 \cdot 243 = 972$
+
+The sequence is $128, 192, 288, 432, 648, 972$. All terms are integers within the set $\{100, \ldots, 1000\}$, and the common ratio is $1.5 > 1$.
+
+### Conclusion
+A geometric progression of length 6 exists, but a progression of length 7 is impossible. Therefore, the length of the longest such progression is 6.
+
+\boxed{6}

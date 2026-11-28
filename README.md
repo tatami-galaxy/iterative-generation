@@ -1,12 +1,12 @@
 # Iterative Response Generation
 
-Exploring how to train small LLMs to construct a response iteratively as a **mutable text file** (`response.txt`) alongside an unconstrained chain of thought (CoT), rather than producing a long CoT followed by a single-pass final answer.
+Exploring how to train small LLMs to construct a response iteratively as a mutable text file, instead of producing a long CoT followed by the final answer.
 
 ## Motivation
 
-- **Decouple thinking from the output artifact:** Keep CoT free-form while progressively building and revising `response.txt` (starting from an outline or partial draft after a short initial CoT).
+- **Separate thinking from the constructed response:** Allow CoT to be as free-form as needed while progressively building and revising `response.txt`.
 - **Cleaner RL credit assignment:** Evaluate and assign credit on structured intermediate response states `D_1 → D_2 → ... → D_T` instead of grading long, messy CoTs directly.
-- **Live output constraints:** Apply arbitrary verifiable constraints (word limits, formatting, linters, tests, structural checks) to `response.txt` during generation so the model can iteratively converge on them.
+- **Live output constraints:** Apply arbitrary verifiable constraints (word limits, formatting, linters, tests, structural checks) to `response.txt` during generation (and potentiall training) so the model can iteratively converge on them.
 
 ---
 
@@ -21,7 +21,7 @@ We start with **full-draft overwrites** (`<draft>...</draft>`) to test whether s
 
 ### Stage 2 — Collapse Superseded Drafts (CoT Untouched)
 - **Behavior:** Same interleaved `<think>` / `<draft>` loop, but once `D_{t+1}` is written, the body of `D_t` in context is replaced with a short stub (e.g., `<draft_t superseded/>`), leaving only the active `response.txt` in full while keeping prior CoT intact.
-- **Goal:** Reduce draft token bloat and version interference without triggering reasoning amnesia or 2-cycle oscillation.
+- **Goal:** Reduce draft tokens and version interference without triggering reasoning amnesia or oscillation.
 
 ### Stage 3 — CoT Pruning + Efficient Edit Primitives
 - **Behavior:** Introduce CoT pruning across turns — either deterministic chunk resets with compact carryover state (Delethink-style) or model-triggered context editing with budget hints and FLOPs-aware RL (CLM-style) — enabling bounded-context refinement loops and clean Markovian state checkpoints for turn-level RL.
@@ -32,9 +32,9 @@ We start with **full-draft overwrites** (`<draft>...</draft>`) to test whether s
 ## Key Diagnostics & Pitfalls to Track
 
 - **Collapse to think-then-write:** Model delays writing `D_1` until the end of a long CoT instead of drafting early.
-- **Stopping failure:** Premature `<done/>` (anchoring to fluent early drafts) vs. endless lateral paraphrasing.
+- **Stopping failure:** Premature `<done/>` corresponding to fluent early drafts vs. endless lateral paraphrasing.
 - **Constraint regression rate:** Fixing one constraint via full overwrite accidentally breaking an already-satisfied constraint.
-- **Amnesia & oscillation (Stage 3):** Pruning CoT erasing rejected hypotheses or epistemic uncertainty, or causing CoT notes to leak into `response.txt`.
+- **Amnesia & oscillation (Stage 3):** Pruning/editing CoT erasing rejected hypotheses or epistemic uncertainty, or causing CoT notes to leak into `response.txt`.
 
 ## Closest Related Work
 
