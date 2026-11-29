@@ -1,0 +1,26 @@
+To determine the type of conic section, substitute the plane equation into the cone equation.
+
+From  
+\[
+2x + y + z - 2 = 0,
+\]
+we have  
+\[
+z = 2 - 2x - y.
+\]
+
+Substituting into  
+\[
+x^2 + y^2 = z^2
+\]
+gives  
+\[
+x^2 + y^2 = (2 - 2x - y)^2.
+\]
+
+Expanding the right-hand side:
+\[
+x^2 + y^2 = 4 + 4x^2 + y^2 - 8x - 4y + 4xy.
+\]
+
+[TBD: Simplify the resulting quadratic equation and classify the conic section.]

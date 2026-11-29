@@ -1,0 +1,19 @@
+Let
+
+\[
+S_n=\sum_{r=1}^n r\cdot 2^r.
+\]
+
+Using the standard closed form for this sum,
+
+\[
+\sum_{r=1}^n r\cdot 2^r=(n-1)2^{n+1}+2.
+\]
+
+So the given equation becomes
+
+\[
+(n-1)2^{n+1}+2=2+2^{n+10}.
+\]
+
+[TBD: Solve for \(n\), then compute the sum of its digits.]

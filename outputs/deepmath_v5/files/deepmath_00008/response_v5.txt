@@ -1,0 +1,149 @@
+We seek the maximum length \(n\) of a geometric progression
+
+\[
+a,\ ar,\ ar^2,\ \ldots,\ ar^{n-1}
+\]
+
+with common ratio \(r>1\), where every term is an integer in
+
+\[
+\{100,101,102,\ldots,1000\}.
+\]
+
+Since the terms are integers, the ratio is rational. Write it in lowest terms as
+
+\[
+r=\frac{p}{q}, \qquad p>q\ge 1,\quad \gcd(p,q)=1.
+\]
+
+If the first term is \(a_0\), then the terms are
+
+\[
+a_i=a_0\left(\frac{p}{q}\right)^i \qquad (i=0,1,\ldots,n-1).
+\]
+
+For all terms to be integers, we must have \(q^i\mid a_0\) for every \(i=0,1,\ldots,n-1\). Hence
+
+\[
+q^{n-1}\mid a_0.
+\]
+
+So we may write
+
+\[
+a_0=cq^{n-1}
+\]
+
+for some positive integer \(c\). The progression then has the form
+
+\[
+cq^{n-1},\ cq^{n-2}p,\ \ldots,\ cqp^{n-2},\ cp^{n-1}.
+\]
+
+Because \(p>q\), the progression is increasing, so it is enough to require
+
+\[
+100\le cq^{n-1}
+\qquad\text{and}\qquad
+cp^{n-1}\le 1000.
+\]
+
+Let \(m=n-1\). Since \(c\ge 1\), the last-term condition gives
+
+\[
+p^m\le 1000.
+\]
+
+Also \(p\ge 2\), so
+
+\[
+2^m\le p^m\le 1000.
+\]
+
+Since
+
+\[
+2^9=512<1000<1024=2^{10},
+\]
+
+we get
+
+\[
+m\le 9.
+\]
+
+Thus \(n\le 10\). We now rule out \(m=9,8,7,6\).
+
+- If \(m=9,8,7\), then \(p^m\le 1000\) forces \(p=2\), so \(q=1\). Then the first term is \(c\), so \(c\ge 100\), while the last term is \(c2^m\), giving
+
+  \[
+  c\le \left\lfloor \frac{1000}{2^m}\right\rfloor \le 7,
+  \]
+
+  impossible.
+
+- If \(m=6\), then \(p^6\le 1000\), so \(p=2\) or \(p=3\).
+
+  * If \(p=2\), then \(q=1\). We need \(c\ge 100\), but
+
+    \[
+    c2^6\le 1000 \implies c\le 15,
+    \]
+
+    impossible.
+
+  * If \(p=3\), then \(q=1\) or \(q=2\).
+
+    - For \(q=1\), we need \(c\ge 100\), but
+
+      \[
+      c3^6\le 1000 \implies c\le 1,
+      \]
+
+      impossible.
+
+    - For \(q=2\), the first term is \(c2^6=64c\), so
+
+      \[
+      64c\ge 100 \implies c\ge 2.
+      \]
+
+      But the last term is \(c3^6=729c\), so
+
+      \[
+      729c\le 1000 \implies c\le 1,
+      \]
+
+      impossible.
+
+Therefore \(m\le 5\), so
+
+\[
+n=m+1\le 6.
+\]
+
+It remains to show that length \(6\) is achievable. Take
+
+\[
+r=\frac{3}{2},\qquad c=4,\qquad p=3,\qquad q=2,\qquad m=5.
+\]
+
+Then the progression is
+
+\[
+4\cdot 2^5,\ 4\cdot 2^4\cdot 3,\ 4\cdot 2^3\cdot 3^2,\ 4\cdot 2^2\cdot 3^3,\ 4\cdot 2\cdot 3^4,\ 4\cdot 3^5,
+\]
+
+which is
+
+\[
+128,\ 192,\ 288,\ 432,\ 648,\ 972.
+\]
+
+All six terms lie in \(\{100,101,\ldots,1000\}\), and the common ratio is \(3/2>1\).
+
+Hence the longest possible length is
+
+\[
+\boxed{6}.
+\]

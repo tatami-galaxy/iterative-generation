@@ -1,0 +1,14 @@
+To evaluate
+\[
+\lim_{x\to0}\ln(e + 2x)^\frac{1}{\sin x},
+\]
+first clarify the intended parsing. The expression may mean either
+\[
+\ln\left((e+2x)^{1/\sin x}\right)
+\]
+or
+\[
+\left(\ln(e+2x)\right)^{1/\sin x}.
+\]
+
+[TBD: Choose the intended interpretation and evaluate the corresponding limit.]

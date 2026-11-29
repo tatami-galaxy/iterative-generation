@@ -1,0 +1,9 @@
+We have five labeled cubical boxes, each with a picture on each of its six sides. The 30 side pictures include repetitions: one picture from box 1 is repeated on box 4, and two pictures from box 4 are repeated on box 3, so there are 27 distinct pictures.
+
+Valid row arrangements must satisfy:
+- box 1 is at one end of the row;
+- boxes 3 and 5 are not adjacent.
+
+We need count the arrangements for which the resulting sequence of front-side pictures is unique to that arrangement.
+
+[TBD: Analyze how the repeated pictures affect front-side sequence uniqueness and count the valid arrangements.]

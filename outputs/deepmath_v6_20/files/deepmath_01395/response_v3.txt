@@ -1,0 +1,72 @@
+Let
+\[
+v_n=\begin{pmatrix}a_n\\ b_n\end{pmatrix}.
+\]
+Then the recurrence can be written as
+\[
+v_{n+1}=Mv_n,
+\qquad
+M=\begin{pmatrix}-2&-4\\4&6\end{pmatrix},
+\qquad
+v_0=\begin{pmatrix}1\\0\end{pmatrix}.
+\]
+
+The characteristic polynomial of \(M\) is
+\[
+\lambda^2-4\lambda+4=(\lambda-2)^2,
+\]
+so \(M\) has repeated eigenvalue \(2\).
+
+Let
+\[
+N=M-2I=\begin{pmatrix}-4&-4\\4&4\end{pmatrix}.
+\]
+One checks that
+\[
+N^2=0.
+\]
+
+Since \(M=2I+N\) and \(N^2=0\),
+\[
+M^n=(2I+N)^n=2^nI+n2^{n-1}N.
+\]
+Therefore,
+\[
+v_n=M^nv_0=2^nv_0+n2^{n-1}Nv_0.
+\]
+Because
+\[
+Nv_0=\begin{pmatrix}-4\\4\end{pmatrix},
+\]
+we get
+\[
+v_n=2^n\begin{pmatrix}1\\0\end{pmatrix}
++n2^{n-1}\begin{pmatrix}-4\\4\end{pmatrix}.
+\]
+Thus
+\[
+a_n=2^n-4n2^{n-1}=2^n(1-2n),
+\]
+and
+\[
+b_n=4n2^{n-1}=2^n(2n).
+\]
+
+For example, when \(n=1\), this gives \(a_1=-2\) and \(b_1=4\), matching the recurrence.
+
+For \(n=20\),
+\[
+a_{20}=2^{20}(1-40)=-39\cdot 2^{20},
+\]
+and
+\[
+a_{20}+b_{20}=2^{20}(1-40)+2^{20}(40)=2^{20}.
+\]
+Therefore,
+\[
+\frac{a_{20}}{a_{20}+b_{20}}
+=
+\frac{-39\cdot 2^{20}}{2^{20}}
+=
+-39.
+\]

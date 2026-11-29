@@ -1,0 +1,43 @@
+We are given five labeled boxes. The only repeated pictures are:
+
+- one picture shared by boxes 1 and 4;
+- two pictures shared by boxes 4 and 3.
+
+Thus, if a front-side picture is unique to a box, that picture identifies the box unambiguously. Ambiguity can occur only when a shared picture is used in a position where another box could also have been placed.
+
+The valid box arrangements must satisfy:
+
+1. Box 1 is at one end of the row.
+2. Boxes 3 and 5 are not adjacent.
+
+First count all valid arrangements.
+
+If box 1 is at the left end, the remaining four boxes may be arranged in \(4! = 24\) ways. Among these, the arrangements where boxes 3 and 5 are adjacent are counted by treating 3 and 5 as a block:
+
+\[
+3! \cdot 2 = 12.
+\]
+
+So with box 1 at the left end, there are
+
+\[
+24 - 12 = 12
+\]
+
+valid arrangements. By symmetry, the same number occurs when box 1 is at the right end. Hence the total number of valid box arrangements is
+
+\[
+2 \cdot 12 = 24.
+\]
+
+Now we must determine which of these arrangements have a front-side picture sequence that is unique to that arrangement.
+
+Because each box has at least one picture not shared with any other box, every valid arrangement can be oriented so that the front-side sequence uses only box-unique pictures. In that case, each picture in the sequence identifies its box uniquely, so the whole arrangement is uniquely determined by the front-side sequence.
+
+Therefore every valid arrangement can have a unique front-side picture sequence.
+
+Hence the required number of arrangements is
+
+\[
+\boxed{24}.
+\]

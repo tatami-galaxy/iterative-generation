@@ -1,0 +1,16 @@
+To determine convergence of
+\[
+\int_{0}^{\infty} \frac{x^{n}}{(1+x)^{m}}\,dx
+\]
+for \(m,n\ge 0\), examine the behavior at the endpoints \(x=0\) and \(x=\infty\).
+
+Near \(x=0\), \((1+x)^m\sim 1\), so the integrand behaves like \(x^n\). Since \(n\ge 0\), the integral near \(0\) converges.
+
+Near \(x=\infty\), the integrand behaves like \(x^{n-m}\). The tail integral \(\int^{\infty} x^{n-m}\,dx\) converges iff
+\[
+n-m<-1 \iff m>n+1.
+\]
+
+Thus the integral converges iff \(m>n+1\).
+
+[TBD: Provide a rigorous comparison-test justification for the endpoint estimates.]

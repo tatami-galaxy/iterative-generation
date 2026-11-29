@@ -1,0 +1,21 @@
+To determine the domain of \(f(x)=\ln(x)^{\ln(x)}\), interpret the expression as
+\[
+f(x)=(\ln x)^{\ln x}.
+\]
+
+First, \(\ln x\) is defined only for
+\[
+x>0.
+\]
+
+Let
+\[
+t=\ln x.
+\]
+Then the expression becomes
+\[
+t^t,
+\]
+so we need to determine for which real values of \(t\) the power \(t^t\) is real-valued, and then translate those values back to \(x=e^t\).
+
+[TBD: Analyze when \(t^t\) is real-valued for \(t>0\), \(t=0\), and \(t<0\), then convert the valid \(t\)-values to \(x\)-values.]

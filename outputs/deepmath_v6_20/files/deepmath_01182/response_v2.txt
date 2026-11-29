@@ -1,0 +1,55 @@
+Given \(90^a=2\) and \(90^b=5\), we want to evaluate
+
+\[
+45^{\frac{1-a-b}{2-2a}}.
+\]
+
+Since \(90=2\cdot 45\), we have
+
+\[
+45=\frac{90}{2}.
+\]
+
+Using \(90^a=2\),
+
+\[
+45=\frac{90}{90^a}=90^{1-a}.
+\]
+
+Therefore,
+
+\[
+45^{\frac{1-a-b}{2-2a}}
+=
+\left(90^{1-a}\right)^{\frac{1-a-b}{2-2a}}.
+\]
+
+Since \(2-2a=2(1-a)\),
+
+\[
+\left(90^{1-a}\right)^{\frac{1-a-b}{2(1-a)}}
+=
+90^{\frac{1-a-b}{2}}.
+\]
+
+Now,
+
+\[
+90^{a+b}=90^a\cdot 90^b=2\cdot 5=10.
+\]
+
+Thus,
+
+\[
+90^{1-a-b}=\frac{90}{90^{a+b}}=\frac{90}{10}=9.
+\]
+
+So
+
+\[
+90^{\frac{1-a-b}{2}}=\sqrt{90^{1-a-b}}=\sqrt{9}=3.
+\]
+
+\[
+\boxed{3}
+\]

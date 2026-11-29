@@ -1,0 +1,27 @@
+Given $90^a = 2$ and $90^b = 5$, we want to evaluate
+
+$$
+45^{\frac{1-a-b}{2-2a}}.
+$$
+
+Let
+
+$$
+E=\frac{1-a-b}{2-2a}=\frac{1-a-b}{2(1-a)}.
+$$
+
+Since $90 = 2 \cdot 45$, we have
+
+$$
+45=\frac{90}{2}.
+$$
+
+Using $90^a=2$, this becomes
+
+$$
+45=\frac{90}{90^a}=90^{1-a}.
+$$
+
+Also, $90^b=5$.
+
+[TBD: Use $90^b=5$ to simplify the exponent or base and evaluate the expression.]

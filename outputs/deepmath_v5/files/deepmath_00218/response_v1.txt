@@ -1,0 +1,28 @@
+To classify the conic formed by the intersection of
+
+\[
+2x+y+z-2=0
+\]
+
+and
+
+\[
+x^2+y^2=z^2,
+\]
+
+note that the cone is a right circular double cone with vertex at the origin and axis along the \(z\)-axis. Its semi-vertical angle is \(45^\circ\), since a generator satisfies \(z^2=x^2+y^2\).
+
+The plane does not pass through the origin, since substituting \((0,0,0)\) gives \(-2\neq 0\). Its normal vector is
+
+\[
+\mathbf n=(2,1,1).
+\]
+
+The angle \(\theta\) between the plane’s normal and the cone’s axis \(\mathbf k=(0,0,1)\) satisfies
+
+\[
+\cos\theta=\frac{|\mathbf n\cdot \mathbf k|}{\|\mathbf n\|}
+=\frac{1}{\sqrt6}.
+\]
+
+[TBD: Compare this angle with the cone’s semi-vertical angle to determine whether the intersection is an ellipse, parabola, or hyperbola.]

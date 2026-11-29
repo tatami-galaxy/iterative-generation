@@ -1,0 +1,52 @@
+To evaluate
+\[
+\lim_{x \rightarrow 0} \frac{e^{x\sin(x)}+e^{x\sin(2x)}-2}{x\ln(1+x)},
+\]
+write the numerator as
+\[
+\left(e^{x\sin x}-1\right)+\left(e^{x\sin(2x)}-1\right).
+\]
+
+As \(x\to 0\),
+\[
+x\sin x = x^2 + O(x^4),
+\qquad
+x\sin(2x) = 2x^2 + O(x^4).
+\]
+
+Using \(e^u-1 = u + O(u^2)\), we get
+\[
+e^{x\sin x}-1 = x^2 + O(x^4),
+\]
+and
+\[
+e^{x\sin(2x)}-1 = 2x^2 + O(x^4).
+\]
+
+Therefore, the numerator satisfies
+\[
+e^{x\sin x}+e^{x\sin(2x)}-2
+= 3x^2 + O(x^4).
+\]
+
+For the denominator, since
+\[
+\ln(1+x)=x+O(x^2),
+\]
+we have
+\[
+x\ln(1+x)=x^2+O(x^3).
+\]
+
+Thus,
+\[
+\frac{e^{x\sin(x)}+e^{x\sin(2x)}-2}{x\ln(1+x)}
+=
+\frac{3x^2+O(x^4)}{x^2+O(x^3)}
+\to 3.
+\]
+
+Hence,
+\[
+\boxed{3}
+\]

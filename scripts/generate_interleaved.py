@@ -2,39 +2,46 @@
 """Generate Stage-1 interleaved thinking + mutable-file drafting traces via local vLLM.
 
 High-level loop (see `main()`):
-1. Main Reasoner (Call A) reasons inside a single open `<think>` block and pauses mid-CoT
-   at a randomized token budget (without closing `</think>`).
-2. Draft Updater (Call B, thinking disabled) acts as a strict scribe on intermediate pauses,
-   updating `response.txt` using only what Call A has established so far.
-3. Each update overwrites `response.txt` on disk and is spliced into Call A's `<think>` stream
+1. Main Reasoner (Call A) generates a generous `<think>` lookahead chunk inside a single open
+   `<think>` block (without closing `</think>` on intermediate pauses).
+2. Breakpoint Selector (Call B1, thinking disabled) picks a clean sentence/paragraph milestone
+   marker `[CUT_k]` inside the target token window so thinking never stops mid-sentence.
+3. Draft Updater (Call B2, thinking enabled) sees ONLY the kept prefix up to `[CUT_k]`, audits
+   settled reasoning in its private `<think>`, and updates `response.txt` as a clean partial
+   user-facing solution without solving ahead.
+4. Each update overwrites `response.txt` on disk and is spliced into Call A's `<think>` stream
    with a `<file_sync>` confirmation before Call A resumes.
-4. Once Call A finishes thinking (or hits `max_steps`), Call B runs a final polish pass to
+5. Once Call A finishes thinking (or hits `max_steps`), Call B2 runs a final polish pass to
    resolve any remaining `[TBD]` sections, and the trace closes with `</think>\\n<done/>`.
 
 Example:
     python scripts/generate_interleaved.py \\
         --model Qwen/Qwen3.8-27B \\
-        --deepmath-n 5 --tulu-n 5 \\
+        --deepmath-n 5 --tulu-n 0 \\
         --seed 123 \\
-        --out-dir outputs/pilot
+        --out-dir outputs/deepmath_v5
 """
 
 from __future__ import annotations
 
 import argparse
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import difflib
 import json
-import random
+import re
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+import httpx
 from openai import OpenAI
 from transformers import AutoTokenizer
 
 from prompts import (
     REASONER_SYSTEM_PROMPT,
+    build_breakpoint_selector_prompt,
     build_chat_prompt,
     build_final_updater_prompt,
     build_intermediate_updater_prompt,
@@ -42,16 +49,21 @@ from prompts import (
 from trace_utils import (
     DraftRecord,
     TraceResult,
+    build_cut_candidates,
     check_math_match_verify,
     clean_draft_output,
     draft_is_incomplete,
+    evaluate_sft_validity,
     has_meta_confusion,
+    has_plan_scaffolding,
     has_scratchpad_leak,
     is_substantive_revision,
     load_pilot_samples,
+    measure_meta_talk,
     render_markdown_report,
     snap_to_boundary,
     sync_response_file,
+    trim_trailing_fragment,
 )
 
 
@@ -63,18 +75,38 @@ class RolloutConfig:
     api_key: str = "EMPTY"
     model: str = "Qwen/Qwen3.8-27B"
     deepmath_n: int = 5
-    tulu_n: int = 5
+    tulu_n: int = 0
+    diff_min: float = 3.5
+    diff_max: float = 5.5
     max_steps: int = 5
     first_pause_min: int = 130
-    first_pause_max: int = 240
+    first_pause_max: int = 260
     later_pause_min: int = 250
-    later_pause_max: int = 500
-    final_think_budget: int = 2048
+    later_pause_max: int = 550
+    lookahead_buffer: int = 300
+    final_think_budget: int = 8192
+    drafter_think_budget: int = 768
+    drafter_max_tokens: int = 8192
     reasoner_temp: float = 0.6
     updater_temp: float = 0.2
+    workers: int = 4
+    save_files: bool = True
+    md_limit: int = 50
+    resume: bool = False
     seed: int = 123
-    out_dir: str = "outputs/pilot_v4"
+    out_dir: str = "outputs/deepmath_v6"
     only_sample_ids: list[str] = field(default_factory=list)
+
+
+@dataclass
+class DraftOutput:
+    """Parsed output of a thinking-enabled Call-B2 draft update."""
+
+    text: str
+    think: str = ""
+    think_tokens: int = 0
+    think_capped: bool = False
+    truncated: bool = False
 
 
 @dataclass
@@ -95,6 +127,7 @@ class RolloutState:
     num_no_change: int = 0
     finished_thinking: bool = False
     hit_max_steps: bool = False
+    any_draft_truncated: bool = False
     just_synced: bool = False
     just_synced_incomplete: bool = False
     started_at: float = field(default_factory=time.time)
@@ -107,17 +140,26 @@ def parse_args() -> RolloutConfig:
     parser.add_argument("--api-key", default="EMPTY")
     parser.add_argument("--model", default="Qwen/Qwen3.8-27B")
     parser.add_argument("--deepmath-n", type=int, default=5)
-    parser.add_argument("--tulu-n", type=int, default=5)
+    parser.add_argument("--tulu-n", type=int, default=0)
+    parser.add_argument("--diff-min", type=float, default=3.5)
+    parser.add_argument("--diff-max", type=float, default=5.5)
     parser.add_argument("--max-steps", type=int, default=5)
     parser.add_argument("--first-pause-min", type=int, default=130)
-    parser.add_argument("--first-pause-max", type=int, default=240)
+    parser.add_argument("--first-pause-max", type=int, default=260)
     parser.add_argument("--later-pause-min", type=int, default=250)
-    parser.add_argument("--later-pause-max", type=int, default=500)
-    parser.add_argument("--final-think-budget", type=int, default=2048)
+    parser.add_argument("--later-pause-max", type=int, default=550)
+    parser.add_argument("--lookahead-buffer", type=int, default=300)
+    parser.add_argument("--final-think-budget", type=int, default=8192)
+    parser.add_argument("--drafter-think-budget", type=int, default=768)
+    parser.add_argument("--drafter-max-tokens", type=int, default=8192)
     parser.add_argument("--reasoner-temp", type=float, default=0.6)
     parser.add_argument("--updater-temp", type=float, default=0.2)
+    parser.add_argument("--workers", type=int, default=4)
+    parser.add_argument("--no-save-files", dest="save_files", action="store_false", help="Skip writing per-sample response_v*.txt files.")
+    parser.add_argument("--md-limit", type=int, default=50, help="Max traces to render into traces.md at end (0 disables).")
+    parser.add_argument("--resume", action="store_true", help="Resume from existing out_dir/traces.jsonl, skipping completed sample_ids.")
     parser.add_argument("--seed", type=int, default=123)
-    parser.add_argument("--out-dir", default="outputs/pilot_v4")
+    parser.add_argument("--out-dir", default="outputs/deepmath_v6")
     parser.add_argument(
         "--only-sample-ids",
         nargs="*",
@@ -137,9 +179,9 @@ def get_stop_reason(choice: Any) -> str | None:
 
 
 def get_post_sync_tag_ban_ids(tokenizer: AutoTokenizer, close_think_id: int | None) -> list[int]:
-    """Find first-token IDs of stray XML/closing tags to suppress on token 0 right after `<file_sync>`."""
+    """Find first-token IDs of stray XML/whitespace tokens to suppress on token 0 right after `<file_sync>`."""
     candidates = [
-        "<", "</", " <", " </", "\n", "\n<", "\n</",
+        "<", "</", " <", " </", " ", "\t", "\n", "\n\n", "\n<", "\n</",
         "<draft>", "</draft>", "<file_sync>", "</file_sync>", "<done/>", "</done>",
     ]
     ban = {ids[0] for s in candidates if (ids := tokenizer.encode(s, add_special_tokens=False))}
@@ -164,13 +206,17 @@ def init_rollout_state(tokenizer: AutoTokenizer, question: str) -> RolloutState:
     return RolloutState(base_prompt=full_prefix[: -len(think_open)])
 
 
-def sample_pause_budget(rng: random.Random, step: int, cfg: RolloutConfig) -> int:
-    """Choose a randomized short initial budget, medium intermediate budget, or full final budget."""
+def get_step_budgets(step: int, cfg: RolloutConfig) -> tuple[int, int, int]:
+    """Return `(win_min, win_max, gen_budget)` for `step`.
+
+    Intermediate steps generate `win_max + lookahead_buffer` tokens so Call B1 can choose a
+    clean reasoning boundary inside `[win_min, win_max]`. The final step gets `final_think_budget`.
+    """
+    if step == cfg.max_steps:
+        return cfg.later_pause_min, cfg.later_pause_max, cfg.final_think_budget
     if step == 1:
-        return rng.randint(cfg.first_pause_min, cfg.first_pause_max)
-    if step < cfg.max_steps:
-        return rng.randint(cfg.later_pause_min, cfg.later_pause_max)
-    return cfg.final_think_budget
+        return cfg.first_pause_min, cfg.first_pause_max, cfg.first_pause_max + cfg.lookahead_buffer
+    return cfg.later_pause_min, cfg.later_pause_max, cfg.later_pause_max + cfg.lookahead_buffer
 
 
 def generate_think_chunk(
@@ -181,10 +227,10 @@ def generate_think_chunk(
     close_think_id: int | None,
     post_sync_tag_ban_ids: list[int],
 ) -> tuple[str, str | None, str | None]:
-    """Call A: generate the next `<think>` chunk from the paused trajectory.
+    """Call A: generate the next `<think>` lookahead chunk from the paused trajectory.
 
-    Right after `<file_sync>`, we suppress stray XML tag starts on token 0 (and `</think>`
-    only if the synced draft still has `[TBD]`) to prevent closing-tag repetition loops.
+    Right after `<file_sync>`, suppresses stray XML/whitespace starts on token 0 (and `</think>`
+    only if the synced draft still has `[TBD]`) to prevent closing-tag loops and premature stops.
     """
     prompt = state.base_prompt + state.assistant_trace
     first_token_text = ""
@@ -222,17 +268,145 @@ def generate_think_chunk(
     return first_token_text + (c1.text or ""), c1.finish_reason, get_stop_reason(c1)
 
 
+def select_breakpoint(
+    client: OpenAI,
+    tokenizer: AutoTokenizer,
+    cfg: RolloutConfig,
+    state: RolloutState,
+    raw_chunk: str,
+    win_min: int,
+    win_max: int,
+    allow_end: bool,
+    step: int,
+) -> tuple[str, str, bool]:
+    """Call B1: choose a clean `[CUT_k]` reasoning boundary inside `[win_min, win_max]` (or `END`).
+
+    Returns `(kept_chunk, cut_label, chose_end)`.
+    """
+    marked_text, candidates = build_cut_candidates(raw_chunk, tokenizer, win_min, win_max)
+    if not candidates:
+        if allow_end:
+            return trim_trailing_fragment(raw_chunk), "END", True
+        return snap_to_boundary(raw_chunk), "fallback_snap", False
+
+    # Skip the selector call when there is only one legal choice.
+    if len(candidates) == 1 and not allow_end:
+        label, pos, _ = candidates[0]
+        return raw_chunk[:pos].rstrip(), label, False
+
+    cand_map = {label: pos for label, pos, _ in candidates}
+    prompt = build_breakpoint_selector_prompt(
+        tokenizer=tokenizer,
+        current_draft=state.current_draft,
+        marked_reasoning=marked_text,
+        candidate_labels=[c[0] for c in candidates],
+        allow_end=allow_end,
+        step=step,
+    )
+    resp = client.completions.create(
+        model=cfg.model,
+        prompt=prompt,
+        max_tokens=16,
+        temperature=0.0,
+        stop=["<|im_end|>"],
+    )
+    raw_choice = (resp.choices[0].text or "").strip()
+    match = re.search(r"\b(CUT_\d+|END)\b", raw_choice)
+    picked = match.group(1) if match else ""
+
+    if picked == "END" and allow_end:
+        return trim_trailing_fragment(raw_chunk), "END", True
+    if picked in cand_map:
+        return raw_chunk[: cand_map[picked]].rstrip(), picked, False
+
+    # Deterministic fallback if the selector returned an invalid label.
+    fallback_label, fallback_pos, _ = candidates[len(candidates) // 2]
+    return raw_chunk[:fallback_pos].rstrip(), f"{fallback_label}(fallback)", False
+
+
+def resolve_think_step(
+    client: OpenAI,
+    tokenizer: AutoTokenizer,
+    cfg: RolloutConfig,
+    state: RolloutState,
+    raw_chunk: str,
+    finish_reason: str | None,
+    stop_reason: str | None,
+    win_min: int,
+    win_max: int,
+    step: int,
+) -> tuple[str, str, bool, bool]:
+    """Turn Call A's raw lookahead into a clean kept segment plus loop-control flags.
+
+    Returns `(kept_chunk, cut_label, stopped_thinking, hit_max_steps)`.
+    """
+    is_last_step = step == cfg.max_steps
+
+    # Case 1: Call A voluntarily stopped at `<draft>`.
+    if stop_reason == "<draft>":
+        kept = trim_trailing_fragment(raw_chunk)
+        toks = len(tokenizer.encode(kept, add_special_tokens=False)) if kept else 0
+        # If Call A solved past `win_max` on step 1 before emitting `<draft>`, splice an earlier milestone.
+        if not is_last_step and state.draft_version == 0 and toks > win_max:
+            kept, cut_label, _ = select_breakpoint(
+                client, tokenizer, cfg, state, kept, win_min=win_min, win_max=win_max, allow_end=False, step=step
+            )
+            return kept, cut_label, False, False
+        # On the final step, proceed cleanly into finalization without flagging `hit_max_steps`.
+        return kept, "voluntary_draft", is_last_step, False
+
+    # Case 2: Call A closed `</think>` or hit EOS naturally.
+    natural_stop = stop_reason in ("</think>", "<|im_end|>") or finish_reason == "stop"
+    if natural_stop:
+        trimmed = trim_trailing_fragment(raw_chunk)
+        toks = len(tokenizer.encode(trimmed, add_special_tokens=False)) if trimmed else 0
+        # Keep concise completions directly; if Call A ran past `win_max` on an earlier step,
+        # let Call B1 splice an earlier milestone (forcing a cut on step 1 if no draft exists yet).
+        if is_last_step or toks <= win_max:
+            return trimmed, "natural_end", True, False
+        kept, cut_label, chose_end = select_breakpoint(
+            client,
+            tokenizer,
+            cfg,
+            state,
+            trimmed,
+            win_min=win_min,
+            win_max=win_max,
+            allow_end=(state.draft_version >= 1),
+            step=step,
+        )
+        return kept, cut_label, chose_end, False
+
+    # Case 3: Call A hit `finish_reason == "length"`.
+    if is_last_step:
+        return snap_to_boundary(raw_chunk), "max_budget_snap", False, True
+
+    kept, cut_label, _ = select_breakpoint(
+        client,
+        tokenizer,
+        cfg,
+        state,
+        raw_chunk,
+        win_min=win_min,
+        win_max=win_max,
+        allow_end=False,
+        step=step,
+    )
+    return kept, cut_label, False, False
+
+
 def append_thought_chunk(
     state: RolloutState,
     tokenizer: AutoTokenizer,
     step: int,
     budget: int,
-    raw_chunk: str,
+    kept_chunk: str,
     finish_reason: str | None,
     stop_reason: str | None,
+    cut_label: str,
 ) -> None:
-    """Cleanly trim a truncated `<think>` chunk and append it to rollout state."""
-    chunk = snap_to_boundary(raw_chunk) if finish_reason == "length" else raw_chunk.rstrip()
+    """Normalize leading whitespace on a selected `<think>` chunk and append it to rollout state."""
+    chunk = kept_chunk.lstrip(" \t").rstrip()
     chunk_toks = len(tokenizer.encode(chunk, add_special_tokens=False)) if chunk else 0
 
     if step == 1:
@@ -251,9 +425,80 @@ def append_thought_chunk(
                 "tokens": chunk_toks,
                 "stop_reason": stop_reason,
                 "finish_reason": finish_reason,
+                "cut_label": cut_label,
                 "text": chunk,
             }
         )
+
+
+def call_drafter(
+    client: OpenAI,
+    tokenizer: AutoTokenizer,
+    cfg: RolloutConfig,
+    prompt: str,
+) -> DraftOutput:
+    """Call B2 (thinking enabled, two-phase): bound private `<think>`, then emit full draft.
+
+    Phase 1 caps `<think>` at `cfg.drafter_think_budget` so contradictions cannot cause
+    multi-thousand-token spirals; Phase 2 gives the draft itself up to `cfg.drafter_max_tokens`.
+    """
+    # Phase 1: generate bounded private thinking.
+    r_think = client.completions.create(
+        model=cfg.model,
+        prompt=prompt,
+        max_tokens=cfg.drafter_think_budget,
+        temperature=cfg.updater_temp,
+        top_p=0.95,
+        stop=["</think>", "<|im_end|>"],
+    )
+    c_think = r_think.choices[0]
+    think_raw = c_think.text or ""
+    think_stop = get_stop_reason(c_think)
+    think_capped = c_think.finish_reason == "length"
+
+    # If the model ended with EOS without closing `</think>`, flag truncated.
+    if not think_capped and think_stop != "</think>":
+        think_text = think_raw.strip()
+        think_toks = len(tokenizer.encode(think_text, add_special_tokens=False)) if think_text else 0
+        return DraftOutput(text="", think=think_text, think_tokens=think_toks, truncated=True)
+
+    if think_capped:
+        think_text = snap_to_boundary(think_raw)
+        close_suffix = "\nDone auditing. I will now output the concise updated response.txt.\n</think>\n\n"
+    else:
+        think_text = think_raw.rstrip()
+        close_suffix = "\n</think>\n\n"
+    think_toks = len(tokenizer.encode(think_text, add_special_tokens=False)) if think_text else 0
+
+    # Phase 2: generate the clean draft output after `</think>` (vLLM prefix-caches Phase 1).
+    r_draft = client.completions.create(
+        model=cfg.model,
+        prompt=prompt + think_text + close_suffix,
+        max_tokens=cfg.drafter_max_tokens,
+        temperature=cfg.updater_temp,
+        top_p=0.95,
+        stop=["<|im_end|>"],
+    )
+    c_draft = r_draft.choices[0]
+    draft_raw = c_draft.text or ""
+    if "</think>" in draft_raw:
+        _, _, draft_raw = draft_raw.rpartition("</think>")
+
+    if c_draft.finish_reason == "length":
+        return DraftOutput(
+            text="",
+            think=think_text,
+            think_tokens=think_toks,
+            think_capped=think_capped,
+            truncated=True,
+        )
+    return DraftOutput(
+        text=clean_draft_output(draft_raw),
+        think=think_text,
+        think_tokens=think_toks,
+        think_capped=think_capped,
+        truncated=False,
+    )
 
 
 def generate_intermediate_draft(
@@ -263,8 +508,8 @@ def generate_intermediate_draft(
     question: str,
     state: RolloutState,
     step: int,
-) -> str:
-    """Call B (scribe mode): update `response.txt` strictly from reasoning established so far."""
+) -> DraftOutput:
+    """Call B2 (scribe mode): update `response.txt` strictly from reasoning established so far."""
     prompt = build_intermediate_updater_prompt(
         tokenizer=tokenizer,
         question=question,
@@ -273,15 +518,7 @@ def generate_intermediate_draft(
         draft_version=state.draft_version,
         step=step,
     )
-    resp = client.completions.create(
-        model=cfg.model,
-        prompt=prompt,
-        max_tokens=1200,
-        temperature=cfg.updater_temp,
-        top_p=0.95,
-        stop=["<|im_end|>", "</draft>", "<file_sync>"],
-    )
-    return clean_draft_output(resp.choices[0].text or "")
+    return call_drafter(client, tokenizer, cfg, prompt)
 
 
 def generate_final_draft(
@@ -290,35 +527,32 @@ def generate_final_draft(
     cfg: RolloutConfig,
     question: str,
     state: RolloutState,
-) -> str:
-    """Call B (final mode): produce final polished `response.txt`; forbids `NO_CHANGE` if `[TBD]` remains."""
-    has_complete_draft = bool(state.current_draft.strip()) and not draft_is_incomplete(state.current_draft)
-    # Skip final updater completely if draft is already complete and no new reasoning followed it.
-    if has_complete_draft and not state.new_thoughts.strip():
-        return "NO_CHANGE"
+) -> DraftOutput:
+    """Call B2 (final mode): polish `response.txt`; forbids `NO_CHANGE` if `[TBD]` or scaffolding remains."""
+    has_clean_complete_draft = (
+        bool(state.current_draft.strip())
+        and not draft_is_incomplete(state.current_draft)
+        and not has_plan_scaffolding(state.current_draft)
+    )
+    # Skip final updater only if the draft is already clean, complete, and followed by no new reasoning.
+    if has_clean_complete_draft and not state.new_thoughts.strip():
+        return DraftOutput(text="NO_CHANGE")
 
-    # Never permit NO_CHANGE when the draft is empty or still contains [TBD] placeholders.
-    allow_no_change = has_complete_draft
     prompt = build_final_updater_prompt(
         tokenizer=tokenizer,
         question=question,
         current_draft=state.current_draft,
         all_thoughts="\n\n".join(state.all_thoughts),
-        allow_no_change=allow_no_change,
+        allow_no_change=has_clean_complete_draft,
     )
-    resp = client.completions.create(
-        model=cfg.model,
-        prompt=prompt,
-        max_tokens=2048,
-        temperature=cfg.updater_temp,
-        top_p=0.95,
-        stop=["<|im_end|>", "</draft>", "<file_sync>", "<done/>"],
-    )
-    return clean_draft_output(resp.choices[0].text or "")
+    return call_drafter(client, tokenizer, cfg, prompt)
 
 
-def should_apply_draft(candidate: str, current_draft: str) -> bool:
-    """Check whether a candidate draft is non-empty, not `NO_CHANGE`, and distinct from current."""
+def should_apply_draft(draft_out: DraftOutput, current_draft: str) -> bool:
+    """Check whether a non-truncated candidate draft is non-empty, not `NO_CHANGE`, and distinct."""
+    if draft_out.truncated:
+        return False
+    candidate = draft_out.text
     if not candidate or candidate.upper() == "NO_CHANGE":
         return False
     return candidate.strip() != current_draft.strip()
@@ -326,13 +560,15 @@ def should_apply_draft(candidate: str, current_draft: str) -> bool:
 
 def apply_and_sync_draft(
     state: RolloutState,
-    sample_dir: Path,
-    content: str,
+    sample_dir: Path | None,
+    draft_out: DraftOutput,
     step: int,
     trigger: str,
+    cut_label: str = "",
     close_trace: bool = False,
 ) -> None:
-    """Write `content` to `response.txt`, splice `<draft>` + `<file_sync>` into the trace, and log metrics."""
+    """Write `draft_out.text` to `response.txt`, splice `<draft>` + `<file_sync>` into trace, and log metrics."""
+    content = draft_out.text
     sim = difflib.SequenceMatcher(None, state.current_draft, content).ratio() if state.current_draft else 0.0
     revised = is_substantive_revision(state.current_draft, content)
     leak = has_scratchpad_leak(content)
@@ -353,6 +589,11 @@ def apply_and_sync_draft(
             is_revision=revised,
             has_scratchpad_leak=leak,
             content=content,
+            cut_label=cut_label,
+            drafter_think=draft_out.think,
+            drafter_think_tokens=draft_out.think_tokens,
+            drafter_think_capped=draft_out.think_capped,
+            truncated=draft_out.truncated,
         )
     )
     state.segments.append(
@@ -365,6 +606,10 @@ def apply_and_sync_draft(
             "is_revision": revised,
             "has_scratchpad_leak": leak,
             "sync_tag": sync_tag,
+            "cut_label": cut_label,
+            "drafter_think": draft_out.think,
+            "drafter_think_tokens": draft_out.think_tokens,
+            "drafter_think_capped": draft_out.think_capped,
             "text": content,
         }
     )
@@ -375,13 +620,15 @@ def apply_and_sync_draft(
 
 
 def build_trace_result(sample: dict[str, Any], state: RolloutState) -> TraceResult:
-    """Package rollout state and automated diagnostics (including `math_verify`) into a `TraceResult`."""
+    """Package rollout state, meta-talk measurements, `math_verify`, and SFT validity into `TraceResult`."""
     all_thoughts_text = "\n\n".join(state.all_thoughts)
+    draft_aware_hits, harness_hits, harness_matches = measure_meta_talk(all_thoughts_text)
+
     answer_match: bool | None = None
     if sample["source"] == "deepmath" and sample["metadata"].get("final_answer"):
         answer_match = check_math_match_verify(state.current_draft, sample["metadata"]["final_answer"])
 
-    return TraceResult(
+    res = TraceResult(
         sample_id=sample["sample_id"],
         source=sample["source"],
         question=sample["question"],
@@ -397,119 +644,318 @@ def build_trace_result(sample: dict[str, Any], state: RolloutState) -> TraceResu
         num_drafts=len(state.drafts),
         num_no_change=state.num_no_change,
         hit_max_steps=state.hit_max_steps,
+        any_draft_truncated=state.any_draft_truncated,
         has_non_trivial_revision=any(d.is_revision for d in state.drafts),
         clean_drafts=not any(d.has_scratchpad_leak for d in state.drafts),
         has_meta_confusion=has_meta_confusion(all_thoughts_text),
+        draft_awareness_hits=draft_aware_hits,
+        harness_meta_talk_hits=harness_hits,
+        harness_meta_talk_matches=harness_matches,
         final_has_tbd=draft_is_incomplete(state.current_draft),
+        has_plan_scaffolding_final=has_plan_scaffolding(state.current_draft),
         answer_match=answer_match,
         elapsed_sec=round(time.time() - state.started_at, 2),
         segments=state.segments,
     )
+    res.sft_valid, res.reject_reasons = evaluate_sft_validity(res)
+    return res
+
+
+def rollout_sample(
+    client: OpenAI,
+    tokenizer: AutoTokenizer,
+    cfg: RolloutConfig,
+    sample: dict[str, Any],
+    files_root: Path | None,
+    close_think_id: int | None,
+    post_sync_tag_ban_ids: list[int],
+) -> RolloutState:
+    """Run one complete Stage-1 interleaved rollout for a single prompt (thread-safe).
+
+    Returns raw `RolloutState` so `build_trace_result` (which uses `math_verify`'s SIGALRM
+    timeout) always runs on the main thread.
+    """
+    sample_dir = (files_root / sample["sample_id"]) if files_root is not None else None
+    state = init_rollout_state(tokenizer, sample["question"])
+
+    # --- Interleaved think -> B1 cut-point -> B2 thinking-scribe -> file_sync loop ---
+    for step in range(1, cfg.max_steps + 1):
+        win_min, win_max, gen_budget = get_step_budgets(step, cfg)
+        state.pause_budgets.append(gen_budget)
+
+        # Call A: generate a generous lookahead chunk inside the open `<think>` block.
+        raw_chunk, finish_reason, stop_reason = generate_think_chunk(
+            client, cfg, state, gen_budget, close_think_id, post_sync_tag_ban_ids
+        )
+        state.just_synced = False
+        state.just_synced_incomplete = False
+
+        # Call B1 (when needed): select a clean semantic boundary inside `[win_min, win_max]`.
+        kept_chunk, cut_label, stopped_thinking, hit_max = resolve_think_step(
+            client, tokenizer, cfg, state, raw_chunk, finish_reason, stop_reason, win_min, win_max, step
+        )
+        append_thought_chunk(state, tokenizer, step, gen_budget, kept_chunk, finish_reason, stop_reason, cut_label)
+
+        if stopped_thinking:
+            state.finished_thinking = True
+            break
+        if hit_max:
+            state.hit_max_steps = True
+            break
+
+        # Call B2 (scribe mode, bounded thinking): update `response.txt` strictly from kept reasoning.
+        trigger = "voluntary_draft" if stop_reason == "<draft>" else "pause"
+        draft_out = generate_intermediate_draft(client, tokenizer, cfg, sample["question"], state, step)
+        if draft_out.truncated:
+            state.any_draft_truncated = True
+            if not state.assistant_trace.endswith("\n"):
+                state.assistant_trace += "\n"
+        elif should_apply_draft(draft_out, state.current_draft):
+            apply_and_sync_draft(state, sample_dir, draft_out, step, trigger=trigger, cut_label=cut_label)
+        else:
+            state.num_no_change += 1
+            if not state.assistant_trace.endswith("\n"):
+                state.assistant_trace += "\n"
+
+    # --- Final polish pass (Call B2): resolve any [TBD] and close `</think><done/>` ---
+    final_out = generate_final_draft(client, tokenizer, cfg, sample["question"], state)
+    if final_out.truncated:
+        state.any_draft_truncated = True
+        state.assistant_trace += "\n</think>\n<done/>"
+    elif should_apply_draft(final_out, state.current_draft):
+        final_trigger = "final" if state.finished_thinking else "forced_final"
+        apply_and_sync_draft(
+            state,
+            sample_dir,
+            final_out,
+            step=len(state.pause_budgets),
+            trigger=final_trigger,
+            cut_label="final",
+            close_trace=True,
+        )
+    else:
+        state.assistant_trace += "\n</think>\n<done/>"
+
+    return state
+
+
+def load_completed_sample_ids(jsonl_path: Path) -> set[str]:
+    """Read already-completed `sample_id` values from an existing JSONL file for `--resume`."""
+    if not jsonl_path.exists():
+        return set()
+    done: set[str] = set()
+    with jsonl_path.open("r", encoding="utf-8") as fin:
+        for line in fin:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                rec = json.loads(line)
+                if sid := rec.get("sample_id"):
+                    done.add(sid)
+            except json.JSONDecodeError:
+                continue
+    return done
+
+
+def build_run_summary(
+    cfg: RolloutConfig,
+    completed: list[TraceResult],
+    completion_times: list[float],
+    wall_sec: float,
+    error_count: int,
+    jsonl_path: Path,
+) -> dict[str, Any]:
+    """Compute throughput, yield, token, and 20k extrapolation metrics for `summary.json`."""
+    n = len(completed)
+    valid_cnt = sum(1 for r in completed if r.sft_valid)
+    math_pass = sum(1 for r in completed if r.answer_match is True)
+    math_total = sum(1 for r in completed if r.answer_match is not None)
+    reject_counts = Counter(reason for r in completed for reason in r.reject_reasons)
+
+    all_drafts = [d for r in completed for d in r.drafts]
+    total_cot = sum(r.total_cot_tokens for r in completed)
+    total_b2_think = sum(d.drafter_think_tokens for d in all_drafts)
+    b2_caps = sum(1 for d in all_drafts if d.drafter_think_capped)
+
+    wall_rate = (n / wall_sec) if wall_sec > 0 and n > 0 else 0.0
+    # Steady-state throughput between 25% and 75% of completions (reduces ramp-up/straggler distortion).
+    steady_rate = wall_rate
+    if len(completion_times) >= 8:
+        i0, i1 = len(completion_times) // 4, (3 * len(completion_times)) // 4
+        dt = completion_times[i1] - completion_times[i0]
+        if dt > 0:
+            steady_rate = (i1 - i0) / dt
+
+    jsonl_bytes = jsonl_path.stat().st_size if jsonl_path.exists() else 0
+    avg_bytes_per_sample = (jsonl_bytes / n) if n > 0 else 0.0
+
+    return {
+        "completed": n,
+        "errors": error_count,
+        "workers": cfg.workers,
+        "wall_sec": round(wall_sec, 2),
+        "wall_samples_per_sec": round(wall_rate, 4),
+        "steady_samples_per_sec": round(steady_rate, 4),
+        "est_hours_20k_wall": round(20000 / wall_rate / 3600, 2) if wall_rate > 0 else None,
+        "est_hours_20k_steady": round(20000 / steady_rate / 3600, 2) if steady_rate > 0 else None,
+        "sft_valid": valid_cnt,
+        "sft_valid_rate": round(valid_cnt / n, 4) if n > 0 else 0.0,
+        "math_pass": math_pass,
+        "math_pass_rate": round(math_pass / math_total, 4) if math_total > 0 else None,
+        "reject_counts": dict(reject_counts),
+        "mean_cot_tokens": round(total_cot / n, 1) if n > 0 else 0.0,
+        "mean_b2_think_tokens_per_draft": round(total_b2_think / len(all_drafts), 1) if all_drafts else 0.0,
+        "b2_think_capped_drafts": f"{b2_caps}/{len(all_drafts)}",
+        "est_jsonl_gb_20k": round(avg_bytes_per_sample * 20000 / (1024**3), 3),
+    }
+
+
+def write_outputs(results: list[TraceResult], jsonl_path: Path, md_path: Path, model: str) -> None:
+    """Persist ordered `TraceResult` records to JSONL and regenerate the Markdown viewer."""
+    with jsonl_path.open("w", encoding="utf-8") as fout:
+        for res in results:
+            fout.write(json.dumps(asdict(res), ensure_ascii=False) + "\n")
+    md_path.write_text(render_markdown_report(results, model), encoding="utf-8")
 
 
 def main() -> None:
-    """Run Stage-1 interleaved rollout generation across DeepMath and Tulu-IF prompts."""
+    """Run Stage-1 interleaved rollout generation across sampled prompts."""
     # 1. Parse experimental settings and persist config.json for reproducibility.
     cfg = parse_args()
     out_dir = Path(cfg.out_dir)
-    files_root = out_dir / "files"
-    files_root.mkdir(parents=True, exist_ok=True)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    files_root: Path | None = (out_dir / "files") if cfg.save_files else None
+    if files_root is not None:
+        files_root.mkdir(parents=True, exist_ok=True)
     (out_dir / "config.json").write_text(json.dumps(asdict(cfg), indent=2), encoding="utf-8")
 
-    # 2. Load tokenizer (resolve `</think>` and post-sync tag ban IDs), vLLM client, and pilot prompts.
-    print(f"Loading tokenizer for {cfg.model}...")
+    # 2. Load tokenizer (resolve `</think>` and post-sync ban IDs), sized vLLM client, and prompts.
+    print(f"Loading tokenizer for {cfg.model}...", flush=True)
     tokenizer = AutoTokenizer.from_pretrained(cfg.model)
     close_think_ids = tokenizer.encode("</think>", add_special_tokens=False)
     close_think_id = close_think_ids[0] if len(close_think_ids) == 1 else None
     post_sync_tag_ban_ids = get_post_sync_tag_ban_ids(tokenizer, close_think_id)
-    print(f"</think> token id: {close_think_id} | post-sync tag ban ids: {post_sync_tag_ban_ids}")
+    print(f"</think> token id: {close_think_id} | post-sync tag ban ids: {post_sync_tag_ban_ids}", flush=True)
 
-    client = OpenAI(base_url=cfg.base_url, api_key=cfg.api_key)
-
-    print(f"Sampling {cfg.deepmath_n} DeepMath + {cfg.tulu_n} Tulu-IF prompts (seed={cfg.seed})...")
-    samples = load_pilot_samples(cfg.deepmath_n, cfg.tulu_n, cfg.seed)
+    print(
+        f"Sampling {cfg.deepmath_n} DeepMath [{cfg.diff_min}, {cfg.diff_max}] + {cfg.tulu_n} Tulu-IF prompts (seed={cfg.seed})...",
+        flush=True,
+    )
+    samples = load_pilot_samples(cfg.deepmath_n, cfg.tulu_n, cfg.seed, cfg.diff_min, cfg.diff_max)
     if cfg.only_sample_ids:
         wanted = set(cfg.only_sample_ids)
         samples = [s for s in samples if s["sample_id"] in wanted]
-    print(f"Running {len(samples)} prompts.")
 
-    # 3. Generate interleaved traces one prompt at a time, syncing `response.txt` on every draft.
-    rng = random.Random(cfg.seed + 1)
-    results: list[TraceResult] = []
     jsonl_path = out_dir / "traces.jsonl"
+    errors_path = out_dir / "errors.jsonl"
     md_path = out_dir / "traces.md"
 
-    with jsonl_path.open("w", encoding="utf-8") as fout:
-        for i, sample in enumerate(samples, 1):
-            sample_id = sample["sample_id"]
-            sample_dir = files_root / sample_id
-            print(f"\n[{i}/{len(samples)}] Running {sample_id} ({sample['source']})...", flush=True)
+    if cfg.resume:
+        already_done = load_completed_sample_ids(jsonl_path)
+        if already_done:
+            samples = [s for s in samples if s["sample_id"] not in already_done]
+            print(f"Resuming: skipping {len(already_done)} already-completed sample(s).", flush=True)
 
-            state = init_rollout_state(tokenizer, sample["question"])
+    workers = max(1, min(cfg.workers, len(samples))) if samples else 1
+    http_client = httpx.Client(
+        limits=httpx.Limits(
+            max_connections=max(128, workers * 2),
+            max_keepalive_connections=max(64, workers),
+        ),
+        timeout=600.0,
+    )
+    client = OpenAI(base_url=cfg.base_url, api_key=cfg.api_key, http_client=http_client, max_retries=3)
+    print(
+        f"Running {len(samples)} prompts with {workers} worker(s) "
+        f"(save_files={cfg.save_files}, md_limit={cfg.md_limit}, resume={cfg.resume}).",
+        flush=True,
+    )
 
-            # --- Interleaved think -> pause -> scribe-draft -> file_sync loop ---
-            for step in range(1, cfg.max_steps + 1):
-                budget = sample_pause_budget(rng, step, cfg)
-                state.pause_budgets.append(budget)
+    # 3. Execute rollouts concurrently, appending each completed trace in O(1) to `traces.jsonl`.
+    completed: list[TraceResult] = []
+    completion_times: list[float] = []
+    preview_results: list[TraceResult] = []
+    error_count = 0
+    valid_count = 0
+    wall_start = time.time()
 
-                # Call A: continue reasoning inside the open `<think>` block.
-                raw_chunk, finish_reason, stop_reason = generate_think_chunk(
-                    client, cfg, state, budget, close_think_id, post_sync_tag_ban_ids
-                )
-                state.just_synced = False
-                state.just_synced_incomplete = False
-                append_thought_chunk(state, tokenizer, step, budget, raw_chunk, finish_reason, stop_reason)
+    jsonl_mode = "a" if (cfg.resume and jsonl_path.exists()) else "w"
+    with jsonl_path.open(jsonl_mode, encoding="utf-8") as fout:
 
-                # Stop reasoning if Call A closed `</think>` / emitted EOS, or hit the step cap.
-                stopped_thinking = stop_reason in ("</think>", "<|im_end|>") or (
-                    finish_reason == "stop" and stop_reason != "<draft>"
-                )
-                if stopped_thinking:
-                    state.finished_thinking = True
-                    break
-                if step == cfg.max_steps:
-                    state.hit_max_steps = True
-                    break
-
-                # Call B (scribe mode): update `response.txt` strictly from reasoning so far.
-                trigger = "voluntary_draft" if stop_reason == "<draft>" else "pause"
-                candidate = generate_intermediate_draft(client, tokenizer, cfg, sample["question"], state, step)
-                if should_apply_draft(candidate, state.current_draft):
-                    apply_and_sync_draft(state, sample_dir, candidate, step, trigger=trigger)
-                else:
-                    state.num_no_change += 1
-                    if not state.assistant_trace.endswith("\n"):
-                        state.assistant_trace += "\n"
-
-            # --- Final polish pass: resolve any remaining [TBD] and close `</think><done/>` ---
-            final_draft = generate_final_draft(client, tokenizer, cfg, sample["question"], state)
-            if should_apply_draft(final_draft, state.current_draft):
-                final_trigger = "final" if state.finished_thinking else "forced_final"
-                apply_and_sync_draft(
-                    state, sample_dir, final_draft, step=len(state.pause_budgets), trigger=final_trigger, close_trace=True
-                )
-            else:
-                state.assistant_trace += "\n</think>\n<done/>"
-
-            # --- Score, save JSONL record, and refresh Markdown viewer ---
+        def record_completion(sample: dict[str, Any], state: RolloutState) -> None:
+            nonlocal valid_count
+            # Score on main thread because `math_verify` relies on signal.SIGALRM.
             res = build_trace_result(sample, state)
-            results.append(res)
             fout.write(json.dumps(asdict(res), ensure_ascii=False) + "\n")
             fout.flush()
-            md_path.write_text(render_markdown_report(results, cfg.model), encoding="utf-8")
 
+            completed.append(res)
+            completion_times.append(time.time())
+            if res.sft_valid:
+                valid_count += 1
+            if cfg.md_limit > 0 and len(preview_results) < cfg.md_limit:
+                preview_results.append(res)
+
+            elapsed_wall = time.time() - wall_start
+            rate_min = (len(completed) / elapsed_wall * 60) if elapsed_wall > 0 else 0.0
             word_traj = "->".join(f"{d.word_count}w" for d in res.drafts)
+            b2_toks = sum(d.drafter_think_tokens for d in res.drafts)
+            b2_caps = sum(1 for d in res.drafts if d.drafter_think_capped)
             print(
-                f"  done in {res.elapsed_sec}s | cot={res.initial_cot_tokens}/{res.total_cot_tokens}tok | "
-                f"steps={res.total_steps} | drafts={res.num_drafts} ({word_traj}) | "
-                f"rev={res.has_non_trivial_revision} | clean={res.clean_drafts} | "
-                f"meta_conf={res.has_meta_confusion} | final_tbd={res.final_has_tbd} | math={res.answer_match}",
+                f"[{len(completed)}/{len(samples)} | {rate_min:.1f}/min | valid={valid_count}] "
+                f"{res.sample_id} ({res.elapsed_sec}s) | cot={res.initial_cot_tokens}/{res.total_cot_tokens}tok | "
+                f"b2={b2_toks}tok(caps={b2_caps}) | drafts={res.num_drafts} ({word_traj}) | "
+                f"math={res.answer_match} | valid={res.sft_valid} {res.reject_reasons or ''}",
                 flush=True,
             )
 
-    print(f"\nSaved config to {out_dir / 'config.json'}")
+        def record_error(sample: dict[str, Any], exc: Exception) -> None:
+            nonlocal error_count
+            error_count += 1
+            err_rec = {"sample_id": sample["sample_id"], "error": f"{type(exc).__name__}: {exc}"}
+            with errors_path.open("a", encoding="utf-8") as ferr:
+                ferr.write(json.dumps(err_rec, ensure_ascii=False) + "\n")
+            print(f"[ERROR] {sample['sample_id']}: {err_rec['error']}", flush=True)
+
+        if workers == 1:
+            for sample in samples:
+                try:
+                    state = rollout_sample(client, tokenizer, cfg, sample, files_root, close_think_id, post_sync_tag_ban_ids)
+                    record_completion(sample, state)
+                except Exception as exc:
+                    record_error(sample, exc)
+        else:
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                future_to_sample = {
+                    pool.submit(
+                        rollout_sample, client, tokenizer, cfg, sample, files_root, close_think_id, post_sync_tag_ban_ids
+                    ): sample
+                    for sample in samples
+                }
+                for fut in as_completed(future_to_sample):
+                    sample = future_to_sample[fut]
+                    try:
+                        state = fut.result()
+                    except Exception as exc:
+                        record_error(sample, exc)
+                        continue
+                    record_completion(sample, state)
+
+    # 4. Write bounded Markdown preview (once) and throughput/yield summary.json.
+    wall_sec = time.time() - wall_start
+    if cfg.md_limit > 0 and preview_results:
+        md_path.write_text(render_markdown_report(preview_results, cfg.model), encoding="utf-8")
+
+    summary = build_run_summary(cfg, completed, completion_times, wall_sec, error_count, jsonl_path)
+    (out_dir / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+    http_client.close()
+
+    print("\n=== RUN SUMMARY ===")
+    print(json.dumps(summary, indent=2))
     print(f"Saved JSONL to {jsonl_path}")
-    print(f"Saved Markdown viewer to {md_path}")
+    if cfg.md_limit > 0 and preview_results:
+        print(f"Saved Markdown preview ({len(preview_results)} traces) to {md_path}")
 
 
 if __name__ == "__main__":

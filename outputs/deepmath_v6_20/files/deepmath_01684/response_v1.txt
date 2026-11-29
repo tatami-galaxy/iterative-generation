@@ -1,0 +1,6 @@
+The value depends on the measure \(m\).
+
+- If \(m\) is Lebesgue measure, then \(m((n,\infty))=\infty\) for every \(n\), so the limit is \(\infty\).
+- If \(m\) is a finite measure on \(\mathbb{R}\), then \((n,\infty)\downarrow\varnothing\), and by continuity from above the limit is \(0\).
+
+[TBD: Confirm which measure \(m\) is intended in the problem context.]

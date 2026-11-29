@@ -1,0 +1,23 @@
+To find \(f^{-1}(-41)\), solve
+
+\[
+x^5+x^3+x+1=-41.
+\]
+
+This gives
+
+\[
+x^5+x^3+x+42=0.
+\]
+
+Testing \(x=-2\):
+
+\[
+(-2)^5+(-2)^3+(-2)+42=-32-8-2+42=0.
+\]
+
+So \(f(-2)=-41\). Since the function is one-to-one,
+
+\[
+\boxed{-2}
+\]

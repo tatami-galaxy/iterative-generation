@@ -1,0 +1,25 @@
+For \(\gamma(t) = (\cos t, \sin t)\), we have
+\[
+x(t)=\cos t, \qquad dx = -\sin t\,dt.
+\]
+Thus
+\[
+\int_\gamma x\,dx
+= \int_0^{2\pi} \cos t(-\sin t)\,dt
+= -\int_0^{2\pi} \cos t\sin t\,dt.
+\]
+Since
+\[
+\int \cos t\sin t\,dt = \frac12 \sin^2 t,
+\]
+we get
+\[
+-\left[\frac12 \sin^2 t\right]_0^{2\pi}
+= -\left(\frac12\sin^2(2\pi)-\frac12\sin^2 0\right)
+= 0.
+\]
+
+Therefore,
+\[
+\boxed{0}
+\]

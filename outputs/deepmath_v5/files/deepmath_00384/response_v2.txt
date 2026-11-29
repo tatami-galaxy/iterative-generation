@@ -1,0 +1,57 @@
+To determine convergence of
+\[
+\int_{0}^{\infty} \frac{x^{n}}{(1+x)^{m}}\,dx
+\]
+for \(m,n\ge 0\), split the integral at \(x=1\):
+\[
+\int_{0}^{\infty} \frac{x^{n}}{(1+x)^{m}}\,dx
+=
+\int_{0}^{1} \frac{x^{n}}{(1+x)^{m}}\,dx
++
+\int_{1}^{\infty} \frac{x^{n}}{(1+x)^{m}}\,dx.
+\]
+
+For \(0<x<1\), we have \(1\le 1+x\le 2\). Since \(m\ge 0\),
+\[
+1\le (1+x)^m\le 2^m.
+\]
+Thus
+\[
+\frac{x^n}{2^m}\le \frac{x^n}{(1+x)^m}\le x^n.
+\]
+Because \(n\ge 0\),
+\[
+\int_0^1 x^n\,dx
+\]
+converges, so the integral over \((0,1)\) converges.
+
+For \(x>1\), we have
+\[
+x<1+x<2x.
+\]
+Since \(m\ge 0\),
+\[
+x^m<(1+x)^m<2^m x^m.
+\]
+Therefore
+\[
+2^{-m}x^{n-m}<\frac{x^n}{(1+x)^m}<x^{n-m}.
+\]
+
+The tail integral \(\int_1^\infty x^{n-m}\,dx\) converges iff
+\[
+n-m<-1,
+\]
+which is equivalent to
+\[
+m>n+1.
+\]
+
+If \(m>n+1\), then the upper bound \(x^{n-m}\) is integrable on \((1,\infty)\), so the original integral converges.
+
+If \(m\le n+1\), then \(n-m\ge -1\), so \(\int_1^\infty x^{n-m}\,dx\) diverges. Since the integrand is bounded below by the positive constant multiple \(2^{-m}x^{n-m}\), the original integral diverges.
+
+Thus the integral converges iff
+\[
+\boxed{m>n+1}.
+\]

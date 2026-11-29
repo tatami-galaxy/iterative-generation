@@ -1,0 +1,70 @@
+Let \(T(x)\) be the expected number of steps to first reach either \(-7\) or \(10\), starting from position \(x\). We want \(T(0)\).
+
+The boundary conditions are
+\[
+T(-7)=0,\qquad T(10)=0.
+\]
+
+For interior positions \(-7<x<10\), the next step is equally likely to be right or left, so
+\[
+T(x)=1+\frac{1}{2}T(x-1)+\frac{1}{2}T(x+1).
+\]
+
+Rearranging gives
+\[
+T(x+1)-2T(x)+T(x-1)=-2.
+\]
+
+Thus \(T(x)\) has the quadratic form
+\[
+T(x)=-x^2+Cx+D
+\]
+for constants \(C\) and \(D\).
+
+Using the boundary conditions:
+
+\[
+T(-7)=0 \implies -49-7C+D=0 \implies D=49+7C,
+\]
+
+and
+
+\[
+T(10)=0 \implies -100+10C+D=0 \implies D=100-10C.
+\]
+
+Equating the two expressions for \(D\),
+
+\[
+49+7C=100-10C,
+\]
+
+so
+
+\[
+17C=51 \implies C=3.
+\]
+
+Then
+
+\[
+D=49+7(3)=70.
+\]
+
+Therefore,
+
+\[
+T(x)=-x^2+3x+70.
+\]
+
+In particular,
+
+\[
+T(0)=70.
+\]
+
+So the expected number of steps is
+
+\[
+\boxed{70}
+\]

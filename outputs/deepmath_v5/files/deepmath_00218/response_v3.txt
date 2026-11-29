@@ -1,0 +1,82 @@
+To classify the conic formed by the intersection of
+
+\[
+2x+y+z-2=0
+\]
+
+and
+
+\[
+x^2+y^2=z^2,
+\]
+
+note that the cone is a right circular double cone with vertex at the origin and axis along the \(z\)-axis. Its semi-vertical angle is \(45^\circ\), since a generator satisfies \(z^2=x^2+y^2\).
+
+The plane does not pass through the origin, since substituting \((0,0,0)\) gives \(-2\neq 0\). Its normal vector is
+
+\[
+\mathbf n=(2,1,1).
+\]
+
+The angle \(\theta\) between the plane’s normal and the cone’s axis \(\mathbf k=(0,0,1)\) satisfies
+
+\[
+\cos\theta=\frac{|\mathbf n\cdot \mathbf k|}{\|\mathbf n\|}
+=\frac{1}{\sqrt6},
+\]
+
+so \(\theta\approx 65.9^\circ\).
+
+The angle \(\beta\) between the cone’s axis and the plane itself is the complement of \(\theta\):
+
+\[
+\beta=90^\circ-\theta.
+\]
+
+Thus
+
+\[
+\sin\beta=\cos\theta=\frac{|\mathbf n\cdot \mathbf k|}{\|\mathbf n\|}
+=\frac{1}{\sqrt6},
+\]
+
+so \(\beta\approx 24.1^\circ\). This is less than the cone’s semi-vertical angle \(45^\circ\), so the angle comparison would suggest an ellipse.
+
+Solving the plane for \(z\) gives
+
+\[
+z=2-2x-y.
+\]
+
+Substituting into the cone yields
+
+\[
+x^2+y^2=(2-2x-y)^2,
+\]
+
+which simplifies to
+
+\[
+3x^2+4xy-8x-4y+4=0.
+\]
+
+A direct recheck of the expansion confirms this equation.
+
+The quadratic part is
+
+\[
+3x^2+4xy,
+\]
+
+with associated symmetric matrix
+
+\[
+\begin{pmatrix}
+3 & 2\\
+2 & 0
+\end{pmatrix}
+\]
+
+and determinant \(-4<0\). Since the plane is the graph of an affine function of \(x\) and \(y\), the projection to the \(xy\)-plane is an affine bijection on the intersection curve, and this quadratic part gives the conic’s quadratic signature, up to degeneracy.
+
+[TBD: Reconcile the apparent conflict between the angle comparison, which suggests an ellipse, and the indefinite quadratic part, which suggests a hyperbola, and determine the final conic type.]

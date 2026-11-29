@@ -1,0 +1,99 @@
+To classify the conic formed by the intersection of
+
+\[
+2x+y+z-2=0
+\]
+
+and
+
+\[
+x^2+y^2=z^2,
+\]
+
+solve the plane equation for \(z\):
+
+\[
+z=2-2x-y.
+\]
+
+Substitute into the cone:
+
+\[
+x^2+y^2=(2-2x-y)^2.
+\]
+
+Expanding the right-hand side,
+
+\[
+(2-2x-y)^2=4+4x^2+4xy+y^2-8x-4y.
+\]
+
+Thus
+
+\[
+x^2+y^2=4+4x^2+4xy+y^2-8x-4y,
+\]
+
+so
+
+\[
+3x^2+4xy-8x-4y+4=0.
+\]
+
+Since the plane is the graph of an affine function of \(x\) and \(y\), the coordinates \((x,y)\) give an affine coordinate system on the plane. Therefore this quadratic equation represents the same conic type in the plane.
+
+For a conic
+
+\[
+Ax^2+Bxy+Cy^2+Dx+Ey+F=0,
+\]
+
+the discriminant is
+
+\[
+B^2-4AC.
+\]
+
+Here,
+
+\[
+A=3,\qquad B=4,\qquad C=0,
+\]
+
+so
+
+\[
+B^2-4AC=4^2-4(3)(0)=16>0.
+\]
+
+A positive discriminant indicates a hyperbola.
+
+To confirm it is nondegenerate, consider the full conic matrix
+
+\[
+\begin{pmatrix}
+3 & 2 & -4\\
+2 & 0 & -2\\
+-4 & -2 & 4
+\end{pmatrix}.
+\]
+
+Its determinant is
+
+\[
+\det
+\begin{pmatrix}
+3 & 2 & -4\\
+2 & 0 & -2\\
+-4 & -2 & 4
+\end{pmatrix}
+=4\neq 0,
+\]
+
+so the conic is nondegenerate. Also, the point \((0,1,1)\) lies on both the plane and the cone, so the conic is real.
+
+Therefore, the intersection is a
+
+\[
+\boxed{\text{hyperbola}}.
+\]

@@ -1,0 +1,60 @@
+For tangency, there must be a point \(x>0\) where the curves intersect and have equal slopes.
+
+The curves are
+\[
+y=ax^2
+\]
+and
+\[
+y=\ln(2x).
+\]
+
+Their derivatives are
+\[
+\frac{d}{dx}(ax^2)=2ax
+\]
+and
+\[
+\frac{d}{dx}\ln(2x)=\frac{1}{x}.
+\]
+
+Equal slopes require
+\[
+2ax=\frac{1}{x},
+\]
+so
+\[
+a=\frac{1}{2x^2}.
+\]
+
+At the tangency point, the \(y\)-values are equal:
+\[
+ax^2=\ln(2x).
+\]
+
+Substituting \(a=\frac{1}{2x^2}\) gives
+\[
+\frac{1}{2}=\ln(2x).
+\]
+
+Thus
+\[
+2x=e^{1/2},
+\]
+so
+\[
+x=\frac{\sqrt{e}}{2}.
+\]
+
+Then
+\[
+a=\frac{1}{2x^2}
+=\frac{1}{2\left(\frac{e}{4}\right)}
+=\frac{2}{e}.
+\]
+
+Since \(\ln(2x)\) has positive slope for \(x>0\), a negative value of \(a\) would give negative slope \(2ax\) and cannot be tangent. Therefore, the only value is
+
+\[
+\boxed{\frac{2}{e}}.
+\]

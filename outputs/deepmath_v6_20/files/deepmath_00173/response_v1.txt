@@ -1,0 +1,33 @@
+Let
+
+\[
+Q = a^2+b^2+c^2.
+\]
+
+Since \(a+b+c=6\), we have
+
+\[
+ab+ac+bc=\frac{(a+b+c)^2-(a^2+b^2+c^2)}{2}
+=\frac{36-Q}{2}.
+\]
+
+Thus
+
+\[
+P = Q + \frac{36-Q}{2}
+= \frac{Q+36}{2}.
+\]
+
+Therefore, maximizing \(P\) is equivalent to maximizing
+
+\[
+Q=a^2+b^2+c^2
+\]
+
+subject to
+
+\[
+a+b+c=6,\qquad 0\le a,b,c\le 4.
+\]
+
+[TBD: Determine the maximum value of \(Q\) under these constraints and the corresponding values of \(a,b,c\).]
