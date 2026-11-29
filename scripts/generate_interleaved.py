@@ -15,11 +15,11 @@ High-level loop (see `main()`):
    resolve any remaining `[TBD]` sections, and the trace closes with `</think>\\n<done/>`.
 
 Example:
-    python scripts/generate_interleaved.py \\
+    uv run python -m scripts.generate_interleaved \\
         --model Qwen/Qwen3.8-27B \\
         --deepmath-n 5 --tulu-n 0 \\
         --seed 123 \\
-        --out-dir outputs/deepmath_v5
+        --out-dir outputs/deepmath_v6
 """
 
 from __future__ import annotations
@@ -39,14 +39,14 @@ import httpx
 from openai import OpenAI
 from transformers import AutoTokenizer
 
-from prompts import (
+from .prompts import (
     REASONER_SYSTEM_PROMPT,
     build_breakpoint_selector_prompt,
     build_chat_prompt,
     build_final_updater_prompt,
     build_intermediate_updater_prompt,
 )
-from trace_utils import (
+from .trace_utils import (
     DraftRecord,
     TraceResult,
     build_cut_candidates,
