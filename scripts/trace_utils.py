@@ -52,6 +52,8 @@ PLAN_SCAFFOLDING_PATTERNS = re.compile(
     re.IGNORECASE,
 )
 
+STRAY_SYNC_TAG_RE = re.compile(r"</?(?:draft|file_sync)>")
+
 # Abbreviations that end with a period and should not trigger sentence splits.
 ABBREV_END_RE = re.compile(r"(?:^|[\s(])(?:e\.g|i\.e|vs|etc|cf|approx|eq|fig|dr|mr|mrs|ms|st|no)\.$", re.IGNORECASE)
 
@@ -379,6 +381,28 @@ def has_plan_scaffolding(draft: str) -> bool:
     return bool(PLAN_SCAFFOLDING_PATTERNS.search(draft))
 
 
+def has_balanced_draft_tags(
+    assistant_trace: str,
+    num_drafts: int,
+    segments: list[dict[str, Any]] | None = None,
+) -> bool:
+    """Return True if `<draft>`/`<file_sync>` tags match `num_drafts` and none appear inside `<think>`."""
+    if not assistant_trace.startswith("<think>\n") or not assistant_trace.endswith("</think>\n<done/>"):
+        return False
+    if (
+        assistant_trace.count("<draft>\n") != num_drafts
+        or assistant_trace.count("\n</draft>") != num_drafts
+        or assistant_trace.count("<file_sync>") != num_drafts
+        or assistant_trace.count("</file_sync>") != num_drafts
+    ):
+        return False
+    if segments:
+        for seg in segments:
+            if seg.get("type") == "think" and STRAY_SYNC_TAG_RE.search(seg.get("text", "")):
+                return False
+    return True
+
+
 def evaluate_sft_validity(res: TraceResult) -> tuple[bool, list[str]]:
     """Return `(is_valid, reject_reasons)` for post-generation SFT trace filtering."""
     reasons: list[str] = []
@@ -398,6 +422,8 @@ def evaluate_sft_validity(res: TraceResult) -> tuple[bool, list[str]]:
         reasons.append("hit_max_steps")
     if res.answer_match is False:
         reasons.append("math_fail")
+    if not has_balanced_draft_tags(res.assistant_trace, res.num_drafts, res.segments):
+        reasons.append("unbalanced_tags")
     return len(reasons) == 0, reasons
 
 
