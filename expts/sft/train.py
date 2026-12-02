@@ -1,0 +1,145 @@
+r"""Full-parameter Stage-1 SFT on filtered interleaved thinking + drafting traces.
+
+Run from the repository root, selecting an available GPU:
+    CUDA_VISIBLE_DEVICES=0 uv run python -m expts.sft.train
+
+"""
+
+from __future__ import annotations
+
+from dataclasses import asdict
+from importlib.metadata import version
+import json
+from pathlib import Path
+
+from transformers import AutoTokenizer, set_seed
+from transformers.trainer_utils import get_last_checkpoint
+from trl import SFTTrainer
+
+from .config import DataConfig, RunConfig, TrainingConfig, parse_config
+from .data import load_sft_datasets
+
+
+def package_versions() -> dict[str, str]:
+    """Capture key library versions alongside `run_config.json` for reproducibility."""
+    names = ["trl", "transformers", "torch", "datasets", "accelerate"]
+    return {name: version(name) for name in names}
+
+
+def validate_resume(checkpoint: str, config: dict) -> None:
+    """Verify data identity and core training hyperparameters match before resuming."""
+    previous = json.loads((Path(checkpoint).parent / "run_config.json").read_text(encoding="utf-8"))
+    for key in ("method", "model_name", "data"):
+        if previous.get(key) != config[key]:
+            raise ValueError(f"Cannot resume with changed {key}.")
+    for name, old_ver in previous["versions"].items():
+        if config["versions"].get(name) != old_ver:
+            raise ValueError(f"Cannot resume with changed {name} version.")
+
+    old, new = previous["training"], config["training"]
+    fields = (
+        "seed",
+        "data_seed",
+        "per_device_train_batch_size",
+        "gradient_accumulation_steps",
+        "max_length",
+        "learning_rate",
+        "lr_scheduler_type",
+        "warmup_steps",
+        "optim",
+        "weight_decay",
+        "max_grad_norm",
+        "bf16",
+        "packing",
+        "model_init_kwargs",
+    )
+    changed = [key for key in fields if old.get(key) != new.get(key)]
+    if changed:
+        raise ValueError(f"Cannot resume with changed training settings: {', '.join(changed)}")
+    if old["max_steps"] != new["max_steps"] and new["lr_scheduler_type"] != "constant":
+        raise ValueError("Changing max_steps on resume requires a constant learning-rate schedule.")
+
+
+def train(run: RunConfig, data_config: DataConfig, args: TrainingConfig) -> None:
+    """Run Stage-1 SFT with TRL's `SFTTrainer`, saving `run_config.json`, `split_manifest.json`, and `final/`."""
+    set_seed(args.seed)
+    output_dir = Path(args.output_dir)
+
+    # 1. Resolve checkpoint resume state and guard against overwriting an existing run.
+    checkpoint = args.resume_from_checkpoint
+    if checkpoint is True:
+        checkpoint = get_last_checkpoint(str(output_dir)) if output_dir.exists() else None
+        if checkpoint is None:
+            raise ValueError(f"No checkpoint found in {output_dir}")
+    if not checkpoint and (output_dir / "run_config.json").exists():
+        raise FileExistsError(f"Run already exists: {output_dir}. Resume or choose a new --output_dir.")
+    if checkpoint and data_config.split_manifest is None:
+        manifest_path = Path(checkpoint).parent / "split_manifest.json"
+        if manifest_path.is_file():
+            data_config.split_manifest = str(manifest_path)
+
+    # 2. Load tokenizer and build pre-tokenized datasets with `-100` masks on prompt + `<file_sync>`.
+    tokenizer = AutoTokenizer.from_pretrained(run.model_name)
+    if tokenizer.pad_token is None:
+        tokenizer.pad_token = tokenizer.eos_token
+
+    train_dataset, eval_dataset, manifest, data_metadata = load_sft_datasets(
+        data_config=data_config,
+        tokenizer=tokenizer,
+        max_length=args.max_length,
+    )
+
+    config = {
+        **asdict(run),
+        "method": "sft",
+        "data": data_metadata,
+        "training": args.to_dict(),
+        "versions": package_versions(),
+    }
+    if checkpoint:
+        validate_resume(checkpoint, config)
+
+    # 3. Initialize TRL SFTTrainer (uses prebuilt `input_ids` and `labels` verbatim).
+    trainer = SFTTrainer(
+        model=run.model_name,
+        args=args,
+        processing_class=tokenizer,
+        train_dataset=train_dataset,
+        eval_dataset=eval_dataset,
+    )
+
+    # 4. Persist run metadata, initialize W&B on main process, train, and save final checkpoint.
+    wandb_run = None
+    try:
+        if trainer.accelerator.is_main_process:
+            output_dir.mkdir(parents=True, exist_ok=True)
+            (output_dir / "split_manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+            (output_dir / "run_config.json").write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
+            if "wandb" in args.report_to:
+                import wandb
+
+                wandb_run = wandb.init(
+                    project=run.wandb_project,
+                    entity=run.wandb_entity,
+                    name=args.run_name,
+                    config=config,
+                    dir=str(output_dir),
+                )
+
+        trainer.train(resume_from_checkpoint=checkpoint)
+        final_dir = output_dir / "final"
+        trainer.save_model(str(final_dir))
+        if trainer.accelerator.is_main_process:
+            tokenizer.save_pretrained(str(final_dir))
+    finally:
+        if wandb_run is not None:
+            wandb_run.finish()
+
+
+def main() -> None:
+    """Parse configuration and launch SFT training."""
+    train(*parse_config())
+
+
+if __name__ == "__main__":
+    main()
