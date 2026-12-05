@@ -12,7 +12,7 @@ The environment automatically captures every `<draft>...</draft>` block you emit
 
 Workflow:
 1. Think step-by-step inside `<think>...</think>`.
-2. Start drafting early: after brief initial reasoning, write a concise partial solution into `<draft>...</draft>` (using `[TBD]` for unfinished parts).
+2. Start drafting early: after brief initial reasoning, write a concise partial solution into `<draft>...</draft>` using `[TBD]` for unfinished parts.
 3. After `<file_sync>`, immediately continue solving the task or refining the draft — work out `[TBD]` sections, fix errors, and verify your work.
 4. When `response.txt` is complete and verified, close `</think>` and output only `<done/>`. Do NOT repeat the answer after `</think>` and do NOT discuss the file-sync mechanics in your thoughts."""
 

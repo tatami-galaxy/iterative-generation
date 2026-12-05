@@ -103,12 +103,13 @@ def build_masked_example(
     tokenizer: PreTrainedTokenizerBase,
     eos_text: str,
     mask_file_sync: bool,
+    use_system_prompt: bool = True,
 ) -> tuple[dict[str, list[int]], dict[str, int]]:
     """Tokenize one trace and build SFT `labels` with `-100` on non-assistant spans.
 
     Sequence layout and loss mask (`labels[i] = -100` is ignored by cross-entropy, while
     `input_ids[i]` remains visible as conditioning context for subsequent tokens):
-      - `[MASKED -100]` Prompt up through `<|im_start|>assistant\\n`
+      - `[MASKED -100]` Prompt (optional system + user question) up through `<|im_start|>assistant\\n`
       - `[TRAINED]`     `<think>\\n`, reasoning chunks, `<draft>\\n...\\n</draft>\\n`
       - `[MASKED -100]` `<file_sync>...</file_sync>\\n` (environment-injected confirmation)
       - `[TRAINED]`     Post-sync reasoning, final draft, `</think>\\n<done/><|im_end|>`
@@ -119,11 +120,11 @@ def build_masked_example(
     """
     # 1. Render the full conversation string once. We leave `enable_thinking` unset so
     #    `<think>\n` stays inside `target` (trained), while `prompt` ends at `assistant\n`.
+    messages = [{"role": "user", "content": trace["question"]}]
+    if use_system_prompt:
+        messages.insert(0, {"role": "system", "content": trace["system_prompt"]})
     prompt = tokenizer.apply_chat_template(
-        [
-            {"role": "system", "content": trace["system_prompt"]},
-            {"role": "user", "content": trace["question"]},
-        ],
+        messages,
         tokenize=False,
         add_generation_prompt=True,
     )
@@ -198,6 +199,7 @@ def _tokenize_split(
     tokenizer: PreTrainedTokenizerBase,
     eos_text: str,
     mask_file_sync: bool,
+    use_system_prompt: bool,
     max_length: int,
     drop_overlong: bool,
 ) -> tuple[Dataset | None, dict[str, Any]]:
@@ -214,7 +216,7 @@ def _tokenize_split(
     loss_tokens = 0
 
     for rec in records:
-        ex, st = build_masked_example(rec, tokenizer, eos_text, mask_file_sync)
+        ex, st = build_masked_example(rec, tokenizer, eos_text, mask_file_sync, use_system_prompt)
         seq_len = st["total_tokens"]
         if seq_len > max_length:
             if drop_overlong:
@@ -270,10 +272,22 @@ def load_sft_datasets(
 
     eos_text = resolve_eos_text(tokenizer)
     train_ds, train_stats = _tokenize_split(
-        train_recs, tokenizer, eos_text, data_config.mask_file_sync, max_length, data_config.drop_overlong
+        train_recs,
+        tokenizer,
+        eos_text,
+        data_config.mask_file_sync,
+        data_config.use_system_prompt,
+        max_length,
+        data_config.drop_overlong,
     )
     eval_ds, eval_stats = _tokenize_split(
-        val_recs, tokenizer, eos_text, data_config.mask_file_sync, max_length, data_config.drop_overlong
+        val_recs,
+        tokenizer,
+        eos_text,
+        data_config.mask_file_sync,
+        data_config.use_system_prompt,
+        max_length,
+        data_config.drop_overlong,
     )
     if train_ds is None or len(train_ds) == 0:
         raise ValueError("Training dataset is empty after filtering.")
@@ -283,6 +297,7 @@ def load_sft_datasets(
         "total_records": len(records),
         "val_size": data_config.val_size,
         "split_seed": data_config.split_seed,
+        "use_system_prompt": data_config.use_system_prompt,
         "mask_file_sync": data_config.mask_file_sync,
         "drop_overlong": data_config.drop_overlong,
         "max_train_samples": data_config.max_train_samples,

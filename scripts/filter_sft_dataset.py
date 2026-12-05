@@ -1,20 +1,27 @@
 #!/usr/bin/env python3
-"""Apply post-audit cleanup filters and question deduplication to faithful SFT traces.
+"""Apply post-audit cleanup filters, optional prompt-reference filtering, and question deduplication.
 
 High-level workflow (see `main()`):
-1. Load audited traces (`sft_faithful.jsonl`) and per-transition audit verdicts (`audit_transitions.jsonl`).
-2. Drop traces matching any of the cleanup criteria:
+1. Load traces JSONL (and optional `audit_transitions.jsonl` verdicts).
+2. Drop traces matching any enabled cleanup criteria:
    - `has_meta_confusion == True`
-   - any transition flagged with `dropped_settled_work == True`
+   - any transition flagged with `dropped_settled_work == True` (when `--audit-transitions` is set)
    - degenerate short `<think>` (`<= max_short_final_think_words` words) immediately before a final draft
+   - CoT outside `<draft>`/`<file_sync>` mentions `instruction(s)`, `workflow`, or `environment`
+     (when `--drop-prompt-refs` is set; keeps `response.txt` references)
 3. Deduplicate remaining traces by normalized question text, keeping the cleanest trace per group.
 4. Write the filtered JSONL and a reproducible JSON summary (leaving input files untouched).
 
-Example:
+Examples:
     uv run python -m scripts.filter_sft_dataset \
         --input /data/ujan/iterative-generation/data/deepmath_20k_v1/sft_faithful.jsonl \
         --audit-transitions /data/ujan/iterative-generation/data/deepmath_20k_v1/audit_full/audit_transitions.jsonl \
         --output /data/ujan/iterative-generation/data/deepmath_20k_v1/sft_filtered.jsonl
+
+    uv run python -m scripts.filter_sft_dataset \
+        --input /data/ujan/iterative-generation/data/deepmath_20k_v1/sft_filtered.jsonl \
+        --drop-prompt-refs \
+        --output /data/ujan/iterative-generation/data/deepmath_20k_v1/sft_filtered_no_prompt_refs.jsonl
 """
 
 from __future__ import annotations
@@ -66,11 +73,32 @@ def has_short_pre_final_think(trace: dict[str, Any], max_words: int) -> bool:
     return False
 
 
+PROMPT_REF_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("prompt_ref_instructions", re.compile(r"\binstructions?\b", re.IGNORECASE)),
+    ("prompt_ref_workflow", re.compile(r"\bworkflow\b", re.IGNORECASE)),
+    ("prompt_ref_environment", re.compile(r"\benvironment\b", re.IGNORECASE)),
+)
+
+
+def extract_cot_only(assistant_trace: str) -> str:
+    """Strip `<draft>`, `<file_sync>`, `<think>`, and `<done/>` blocks to inspect pure CoT text."""
+    cot = re.sub(r"<draft>.*?</draft>", " ", assistant_trace, flags=re.S)
+    cot = re.sub(r"<file_sync>.*?</file_sync>", " ", cot, flags=re.S)
+    return re.sub(r"</?think>|<done/>", " ", cot)
+
+
+def prompt_ref_reasons(trace: dict[str, Any]) -> list[str]:
+    """Return matching prompt-reference reason labels found in the trace's CoT (keeps `response.txt`)."""
+    cot = extract_cot_only(trace.get("assistant_trace", ""))
+    return [label for label, pat in PROMPT_REF_PATTERNS if pat.search(cot)]
+
+
 def filter_traces(
     traces: list[dict[str, Any]],
     dropped_settled_sids: set[str],
     minor_count_by_sid: dict[str, int],
     max_short_final_think_words: int,
+    drop_prompt_refs: bool = False,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Apply quality filters and deduplicate normalized questions, returning `(kept, stats)`."""
     reason_counts: Counter[str] = Counter()
@@ -86,6 +114,8 @@ def filter_traces(
             reasons.append("dropped_settled_work")
         if has_short_pre_final_think(trace, max_short_final_think_words):
             reasons.append("short_pre_final_think")
+        if drop_prompt_refs:
+            reasons.extend(prompt_ref_reasons(trace))
 
         if reasons:
             for r in reasons:
@@ -138,7 +168,11 @@ def parse_args() -> argparse.Namespace:
     """Parse CLI arguments for post-audit SFT dataset filtering."""
     parser = argparse.ArgumentParser(description="Filter post-audit SFT traces and deduplicate questions.")
     parser.add_argument("--input", required=True, help="Path to input traces JSONL (e.g. sft_faithful.jsonl).")
-    parser.add_argument("--audit-transitions", required=True, help="Path to audit_transitions.jsonl.")
+    parser.add_argument(
+        "--audit-transitions",
+        default="",
+        help="Optional path to audit_transitions.jsonl (required only when filtering pre-audit/faithful traces).",
+    )
     parser.add_argument("--output", required=True, help="Output path for the filtered JSONL (preserves --input).")
     parser.add_argument(
         "--summary",
@@ -151,25 +185,33 @@ def parse_args() -> argparse.Namespace:
         default=5,
         help="Drop traces whose `<think>` step right before a final draft has `<= N` words.",
     )
+    parser.add_argument(
+        "--drop-prompt-refs",
+        action="store_true",
+        help="Drop traces whose CoT (outside <draft>/<file_sync>) mentions instructions, workflow, or environment.",
+    )
     return parser.parse_args()
 
 
 def main() -> None:
-    """Load traces + audit flags, filter & deduplicate, and write output JSONL + summary."""
+    """Load traces + optional audit flags, filter & deduplicate, and write output JSONL + summary."""
     args = parse_args()
     in_path = Path(args.input)
-    audit_path = Path(args.audit_transitions)
     out_path = Path(args.output)
     summary_path = Path(args.summary) if args.summary else out_path.with_name(f"{out_path.stem}_summary.json")
 
     traces = [json.loads(line) for line in in_path.read_text(encoding="utf-8").splitlines() if line.strip()]
-    dropped_settled_sids, minor_count_by_sid = load_audit_flags(audit_path)
+    if args.audit_transitions:
+        dropped_settled_sids, minor_count_by_sid = load_audit_flags(Path(args.audit_transitions))
+    else:
+        dropped_settled_sids, minor_count_by_sid = set(), {}
 
     kept, stats = filter_traces(
         traces=traces,
         dropped_settled_sids=dropped_settled_sids,
         minor_count_by_sid=minor_count_by_sid,
         max_short_final_think_words=args.max_short_final_think_words,
+        drop_prompt_refs=args.drop_prompt_refs,
     )
 
     out_path.parent.mkdir(parents=True, exist_ok=True)

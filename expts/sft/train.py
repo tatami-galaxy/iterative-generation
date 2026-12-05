@@ -3,6 +3,14 @@ r"""Full-parameter Stage-1 SFT on filtered interleaved thinking + drafting trace
 Run from the repository root, selecting an available GPU:
     CUDA_VISIBLE_DEVICES=0 uv run python -m expts.sft.train
 
+To run with no reasoner system prompt :
+    CUDA_VISIBLE_DEVICES=0 uv run python -m expts.sft.train \
+  --data_path /data/ujan/iterative-generation/data/deepmath_20k_v1/sft_filtered_no_prompt_refs.jsonl \
+  --use_system_prompt false \
+  --split_manifest /data/ujan/iterative-generation/runs/sft/MiniCPM5-2B-SFT/split_manifest.json \
+  --run_name MiniCPM5-2B-SFT-no-sysprompt \
+  --max_steps 500
+
 """
 
 from __future__ import annotations

@@ -50,6 +50,7 @@ class EvalConfig:
 
     model_dir: str
     mode: str = "interleaved"  # "interleaved" (Stage-1 <file_sync> loop) or "standard" (plain think-then-answer)
+    use_system_prompt: bool | None = None  # None -> infer from run_config.json (fallback True for interleaved)
     data_path: str = ""
     split_manifest: str = ""
     out_dir: str = ""
@@ -74,6 +75,11 @@ def resolve_paths(cfg: EvalConfig) -> EvalConfig:
         run_cfg_path = manifest_dir / "run_config.json"
     run_cfg = json.loads(run_cfg_path.read_text(encoding="utf-8")) if run_cfg_path.is_file() else {}
 
+    if cfg.mode == "standard":
+        cfg.use_system_prompt = False
+    elif cfg.use_system_prompt is None:
+        cfg.use_system_prompt = bool(run_cfg.get("data", {}).get("use_system_prompt", True))
+
     if not cfg.data_path:
         cfg.data_path = run_cfg.get("data", {}).get(
             "data_path", "/data/ujan/iterative-generation/data/deepmath_20k_v1/sft_filtered.jsonl"
@@ -83,7 +89,7 @@ def resolve_paths(cfg: EvalConfig) -> EvalConfig:
         if candidate.is_file():
             cfg.split_manifest = str(candidate)
     if not cfg.out_dir:
-        mode_tag = "" if cfg.mode == "interleaved" else f"_{cfg.mode}"
+        mode_tag = "_standard" if cfg.mode == "standard" else ("" if cfg.use_system_prompt else "_nosys")
         cfg.out_dir = str(manifest_dir / "eval" / f"{model_path.name}{mode_tag}_val{cfg.num_samples}_s{cfg.seed}")
     return cfg
 
@@ -211,11 +217,11 @@ def run_vllm_rollouts(
     """Run live Stage-1 `<file_sync>` rollouts across all samples via vLLM continuous batching."""
     states: list[dict[str, Any]] = []
     for idx, s in enumerate(samples):
+        messages = [{"role": "user", "content": s["question"]}]
+        if cfg.use_system_prompt:
+            messages.insert(0, {"role": "system", "content": REASONER_SYSTEM_PROMPT})
         base_prompt = tokenizer.apply_chat_template(
-            [
-                {"role": "system", "content": REASONER_SYSTEM_PROMPT},
-                {"role": "user", "content": s["question"]},
-            ],
+            messages,
             tokenize=False,
             add_generation_prompt=True,
         )
@@ -500,7 +506,7 @@ def render_report(summary: dict[str, Any], records: list[dict[str, Any]], md_lim
     math_pct = summary["math_pass_on_post_pct"] if is_std else summary["math_pass_on_draft_pct"]
     model_path = Path(cfg["model_dir"])
     lines = [
-        f"# Evaluation (`{model_path.parent.name}/{model_path.name}`, mode=`{cfg.get('mode', 'interleaved')}`)",
+        f"# Evaluation (`{model_path.parent.name}/{model_path.name}`, mode=`{cfg.get('mode', 'interleaved')}`, system_prompt=`{cfg.get('use_system_prompt', True)}`)",
         "",
         f"- **Held-out val samples:** {summary['n_samples']} (wall={summary['wall_sec']}s)",
         f"- **Opened `<think>`:** {summary['opened_think_pct']}% | **Closed `</think>`:** {summary['closed_think_pct']}% | **Any `<draft>`:** {summary['any_draft_pct']}% | **Multi-draft (`>=2`):** **{summary['multi_draft_pct']}%** (mean={summary['mean_num_drafts']} vs teacher={summary['teacher_mean_num_drafts']})",
@@ -551,6 +557,14 @@ def parse_args() -> EvalConfig:
     parser = argparse.ArgumentParser(description="Evaluate Stage-1 SFT or standard-CoT baseline via vLLM.")
     parser.add_argument("--model-dir", required=True, help="Path to checkpoint/final dir or HuggingFace model ID.")
     parser.add_argument("--mode", choices=("interleaved", "standard"), default="interleaved")
+    parser.add_argument(
+        "--use-system-prompt",
+        "--system-prompt",
+        dest="use_system_prompt",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Include REASONER_SYSTEM_PROMPT in interleaved mode (defaults to run_config.json or True).",
+    )
     parser.add_argument("--data-path", default="", help="Optional traces JSONL (defaults to run_config.json).")
     parser.add_argument("--split-manifest", default="", help="Optional split_manifest.json (defaults to run dir).")
     parser.add_argument("--out-dir", default="", help="Output directory for eval artifacts.")
@@ -574,7 +588,11 @@ def main() -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
 
     samples = load_val_samples(Path(cfg.data_path), cfg.split_manifest, cfg.num_samples)
-    print(f"Loaded {len(samples)} held-out val samples from {cfg.split_manifest} (mode={cfg.mode})", flush=True)
+    print(
+        f"Loaded {len(samples)} held-out val samples from {cfg.split_manifest} "
+        f"(mode={cfg.mode}, use_system_prompt={cfg.use_system_prompt})",
+        flush=True,
+    )
 
     t_load = time.time()
     tokenizer = AutoTokenizer.from_pretrained(cfg.model_dir)

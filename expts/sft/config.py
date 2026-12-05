@@ -21,12 +21,13 @@ class RunConfig:
 
 @dataclass
 class DataConfig:
-    """Dataset path, split settings, and `<file_sync>` loss-masking options."""
+    """Dataset path, split settings, prompt mode, and `<file_sync>` loss-masking options."""
 
     data_path: str = "/data/ujan/iterative-generation/data/deepmath_20k_v1/sft_filtered.jsonl"
     val_size: int = 500
     split_seed: int = 42
     split_manifest: str | None = None
+    use_system_prompt: bool = True
     mask_file_sync: bool = True
     drop_overlong: bool = True
     max_train_samples: int | None = None
