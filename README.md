@@ -19,6 +19,20 @@ We start with **full-draft overwrites** (`<draft>...</draft>`) to test whether s
 - **Context:** Full history preserved (`Prompt`, all prior `CoT_k` and `D_k`).
 - **Goal:** Establish a lossless baseline for small models — verify whether they learn progressive drafting (outline/partial draft → expand/revise) and live constraint satisfaction, and measure whether superseded drafts cause version-copying interference.
 
+#### SFT Cold-Start (`MiniCPM5-2B-SFT`, DeepMath-103K)
+Full-parameter SFT (`expts/sft/`) on audited, `math_verify`-verified `Qwen/Qwen3.8-27B` traces (`10,143` train with reasoner system prompt; `5,293` train after dropping prompt/environment references for prompt-free raw-question SFT), masking loss on prompt and `<file_sync>` spans. Evaluated on the same 500 held-out problems (`T=0.6`, `top_p=0.95`, `seed=42`):
+
+| Model (Eval Mode) | PASS @ 8k | PASS @ 16k | PASS \| Finish (16k) | Hit Budget (16k) | Any / Multi Draft (16k) |
+| :--- | ---: | ---: | ---: | ---: | :---: |
+| Untouched Base (`standard`, raw Q) | 71.8% | **80.6%** | 89.6% | 10.0% | 0% / 0% |
+| `SFT-500` (`interleaved`, sysprompt) | 51.0% | **58.0%** | 75.1% | 27.2% | 98.2% / 83.0% |
+| `SFT-1k` (`interleaved`, sysprompt) | 54.8% | **57.0%** | 73.3% | 27.2% | 99.4% / 88.6% |
+| `SFT-no-sysprompt` (500 steps, raw Q) | 55.4% | **58.6%** | 75.4% | 26.6% | 95.6% / 76.4% |
+
+- **Native drafting works:** Prompting untouched `MiniCPM5-2B-SFT` yields 0% valid interleaved traces; after prompt-free SFT, it drafts by default on `95.6%` of raw questions (`76.4%` multi-draft, `0.0%` hallucinated `<file_sync>`, `1.0%` prompt-ref meta-talk vs `40.4%` with system prompt).
+- **SFT plateaus ~22 pts below base:** All three SFT runs converge to `57.0–58.6%` at 16k (`-22.0` to `-23.6` pts vs base); doubling steps (`500` → `1k`) or budget (`8k` → `16k`) does not close the gap.
+- **Bottleneck for RL:** Relative to base at 16k, SFT has 2.7× more budget timeouts (`26.6–27.2%` vs `10.0%`) and lower accuracy when finishing cleanly (`73.3–75.4%` vs `89.6%`), primarily from reasoning degradation under the shifted CoT/drafting distribution rather than formatting errors. `SFT-no-sysprompt` is the cleanest cold-start for Stage-1 RL.
+
 ### Stage 2 — Collapse Superseded Drafts (CoT Untouched)
 - **Behavior:** Same interleaved `<think>` / `<draft>` loop, but once `D_{t+1}` is written, the body of `D_t` in context is replaced with a short stub (e.g., `<draft_t superseded/>`), leaving only the active `response.txt` in full while keeping prior CoT intact.
 - **Goal:** Reduce draft tokens and version interference without triggering reasoning amnesia or oscillation.
