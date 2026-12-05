@@ -46,9 +46,10 @@ from scripts.trace_utils import (
 
 @dataclass
 class EvalConfig:
-    """Reproducible settings for vLLM-backed Stage-1 live-draft evaluation."""
+    """Reproducible settings for vLLM-backed Stage-1 live-draft or standard-CoT evaluation."""
 
     model_dir: str
+    mode: str = "interleaved"  # "interleaved" (Stage-1 <file_sync> loop) or "standard" (plain think-then-answer)
     data_path: str = ""
     split_manifest: str = ""
     out_dir: str = ""
@@ -64,10 +65,13 @@ class EvalConfig:
 
 
 def resolve_paths(cfg: EvalConfig) -> EvalConfig:
-    """Infer `data_path`, `split_manifest`, and `out_dir` from `run_config.json` beside `model_dir`."""
+    """Infer `data_path`, `split_manifest`, and `out_dir` from `run_config.json` beside `model_dir` or `split_manifest`."""
     model_path = Path(cfg.model_dir)
     run_dir = model_path.parent
+    manifest_dir = Path(cfg.split_manifest).parent if cfg.split_manifest else run_dir
     run_cfg_path = run_dir / "run_config.json"
+    if not run_cfg_path.is_file():
+        run_cfg_path = manifest_dir / "run_config.json"
     run_cfg = json.loads(run_cfg_path.read_text(encoding="utf-8")) if run_cfg_path.is_file() else {}
 
     if not cfg.data_path:
@@ -79,7 +83,8 @@ def resolve_paths(cfg: EvalConfig) -> EvalConfig:
         if candidate.is_file():
             cfg.split_manifest = str(candidate)
     if not cfg.out_dir:
-        cfg.out_dir = str(run_dir / "eval" / f"{model_path.name}_val{cfg.num_samples}_s{cfg.seed}")
+        mode_tag = "" if cfg.mode == "interleaved" else f"_{cfg.mode}"
+        cfg.out_dir = str(manifest_dir / "eval" / f"{model_path.name}{mode_tag}_val{cfg.num_samples}_s{cfg.seed}")
     return cfg
 
 
@@ -107,6 +112,94 @@ def load_val_samples(data_path: Path, split_manifest: str, num_samples: int) -> 
 def encode_prompt(tokenizer: AutoTokenizer, text: str) -> TokensPrompt:
     """Encode a rendered prompt with `add_special_tokens=False` to avoid double-BOS in vLLM."""
     return TokensPrompt(prompt_token_ids=tokenizer.encode(text, add_special_tokens=False))
+
+
+def run_standard_rollouts(
+    llm: LLM,
+    tokenizer: AutoTokenizer,
+    samples: list[dict[str, Any]],
+    cfg: EvalConfig,
+) -> list[dict[str, Any]]:
+    """Run standard think-then-answer baseline rollouts (no drafting prompt or `<file_sync>` loop)."""
+    t0 = time.time()
+    prompts: list[TokensPrompt] = []
+    params: list[SamplingParams] = []
+    for idx, s in enumerate(samples):
+        prompt = tokenizer.apply_chat_template(
+            [{"role": "user", "content": s["question"]}],
+            tokenize=False,
+            add_generation_prompt=True,
+        )
+        prompts.append(encode_prompt(tokenizer, prompt))
+        params.append(
+            SamplingParams(
+                temperature=cfg.temperature,
+                top_p=cfg.top_p,
+                max_tokens=cfg.max_total_tokens,
+                skip_special_tokens=False,
+                seed=cfg.seed + idx * 100,
+            )
+        )
+
+    outputs = llm.generate(prompts, params, use_tqdm=False)
+    print(f"  standard baseline: generated {len(samples)} samples ({time.time() - t0:.1f}s)", flush=True)
+
+    records: list[dict[str, Any]] = []
+    for s, req_out in zip(samples, outputs, strict=True):
+        comp = req_out.outputs[0]
+        trace = comp.text
+        gt = s["metadata"]["final_answer"]
+        hit_budget = comp.finish_reason == "length"
+        opened_think = trace.startswith("<think>")
+        closed_think = "</think>" in trace
+
+        if closed_think:
+            think_part, _, post_raw = trace.partition("</think>")
+            think_only = think_part.removeprefix("<think>\n").removeprefix("<think>").strip()
+            post_clean = re.sub(r"<\|im_end\|>|</s>", "", post_raw).strip()
+        elif opened_think:
+            think_only = trace.removeprefix("<think>\n").removeprefix("<think>").strip()
+            post_clean = ""
+        else:
+            think_only = ""
+            post_clean = re.sub(r"<\|im_end\|>|</s>", "", trace).strip()
+
+        total_cot_tokens = len(tokenizer.encode(think_only, add_special_tokens=False)) if think_only else 0
+        finished = (not hit_budget) and bool(post_clean)
+        records.append(
+            {
+                "sample_id": s["sample_id"],
+                "difficulty": s["metadata"]["difficulty"],
+                "ground_truth": gt,
+                "question": s["question"],
+                "teacher_num_drafts": s["num_drafts"],
+                "teacher_init_cot": s["initial_cot_tokens"],
+                "teacher_total_cot": s["total_cot_tokens"],
+                "teacher_draft_words": [d["word_count"] for d in s["drafts"]],
+                "opened_think": opened_think,
+                "closed_think": closed_think,
+                "clean_done": finished,
+                "post_think_text": post_clean,
+                "hit_budget": hit_budget,
+                "hallucinated_file_sync": 0,
+                "total_gen_tokens": len(comp.token_ids),
+                "init_cot_tokens": None,
+                "total_cot_tokens": total_cot_tokens,
+                "num_drafts": 0,
+                "draft_word_traj": [],
+                "any_interm_tbd": False,
+                "final_has_tbd": False,
+                "any_scratchpad_leak": False,
+                "has_meta_confusion": False,
+                "draft_aware_hits": 0,
+                "harness_hits": 0,
+                "math_on_draft": False,
+                "math_on_post": check_math_match_verify(post_clean, gt) if post_clean else False,
+                "drafts": [],
+                "assistant_trace": trace,
+            }
+        )
+    return records
 
 
 def run_vllm_rollouts(
@@ -347,6 +440,7 @@ def summarize_results(records: list[dict[str, Any]], cfg: EvalConfig, wall_sec: 
     multi = [r for r in records if r["num_drafts"] >= 2]
     init_cots = sorted(r["init_cot_tokens"] for r in records if r["init_cot_tokens"] is not None)
     tot_cots = sorted(r["total_cot_tokens"] for r in records)
+    tot_gens = sorted(r["total_gen_tokens"] for r in records)
     t_init = sorted(r["teacher_init_cot"] for r in records)
     t_tot = sorted(r["teacher_total_cot"] for r in records)
 
@@ -367,6 +461,7 @@ def summarize_results(records: list[dict[str, Any]], cfg: EvalConfig, wall_sec: 
         "n_samples": n,
         "wall_sec": round(wall_sec, 1),
         "opened_think_pct": pct(sum(r["opened_think"] for r in records)),
+        "closed_think_pct": pct(sum(r["closed_think"] for r in records)),
         "any_draft_pct": pct(sum(r["num_drafts"] >= 1 for r in records)),
         "multi_draft_pct": pct(len(multi)),
         "mean_num_drafts": round(sum(r["num_drafts"] for r in records) / max(1, n), 2),
@@ -381,36 +476,44 @@ def summarize_results(records: list[dict[str, Any]], cfg: EvalConfig, wall_sec: 
         "meta_confusion_pct": pct(sum(r["has_meta_confusion"] for r in records)),
         "math_pass_on_draft": sum(r["math_on_draft"] for r in records),
         "math_pass_on_draft_pct": pct(sum(r["math_on_draft"] for r in records)),
+        "math_pass_on_post": sum(r["math_on_post"] for r in records),
         "math_pass_on_post_pct": pct(sum(r["math_on_post"] for r in records)),
         "math_pass_among_multi_draft_pct": pct(sum(r["math_on_draft"] for r in multi), len(multi)),
         "math_pass_among_clean_done_pct": pct(
-            sum(r["math_on_draft"] for r in records if r["clean_done"]),
+            sum((r["math_on_post"] if cfg.mode == "standard" else r["math_on_draft"]) for r in records if r["clean_done"]),
             sum(r["clean_done"] for r in records),
         ),
         "student_init_cot_tokens": quantiles(init_cots),
         "teacher_init_cot_tokens": quantiles(t_init),
         "student_total_cot_tokens": quantiles(tot_cots),
+        "student_total_gen_tokens": quantiles(tot_gens),
         "teacher_total_cot_tokens": quantiles(t_tot),
     }
 
 
 def render_report(summary: dict[str, Any], records: list[dict[str, Any]], md_limit: int) -> str:
     """Render a compact Markdown report with aggregate metrics, per-sample table, and trace previews."""
-    model_path = Path(summary["config"]["model_dir"])
+    cfg = summary["config"]
+    is_std = cfg.get("mode") == "standard"
+    math_key = "math_on_post" if is_std else "math_on_draft"
+    math_cnt = summary["math_pass_on_post"] if is_std else summary["math_pass_on_draft"]
+    math_pct = summary["math_pass_on_post_pct"] if is_std else summary["math_pass_on_draft_pct"]
+    model_path = Path(cfg["model_dir"])
     lines = [
-        f"# Stage-1 SFT Live-Draft Evaluation (`{model_path.parent.name}/{model_path.name}`)",
+        f"# Evaluation (`{model_path.parent.name}/{model_path.name}`, mode=`{cfg.get('mode', 'interleaved')}`)",
         "",
         f"- **Held-out val samples:** {summary['n_samples']} (wall={summary['wall_sec']}s)",
-        f"- **Opened `<think>`:** {summary['opened_think_pct']}% | **Any `<draft>`:** {summary['any_draft_pct']}% | **Multi-draft (`>=2`):** **{summary['multi_draft_pct']}%** (mean={summary['mean_num_drafts']} vs teacher={summary['teacher_mean_num_drafts']})",
+        f"- **Opened `<think>`:** {summary['opened_think_pct']}% | **Closed `</think>`:** {summary['closed_think_pct']}% | **Any `<draft>`:** {summary['any_draft_pct']}% | **Multi-draft (`>=2`):** **{summary['multi_draft_pct']}%** (mean={summary['mean_num_drafts']} vs teacher={summary['teacher_mean_num_drafts']})",
         f"- **Draft count dist:** `{summary['num_drafts_dist']}`",
         f"- **Init CoT before draft v1 (tok):** student={summary['student_init_cot_tokens']} vs teacher={summary['teacher_init_cot_tokens']}",
         f"- **Total CoT (tok):** student={summary['student_total_cot_tokens']} vs teacher={summary['teacher_total_cot_tokens']}",
-        f"- **Protocol hygiene:** interm `[TBD]` (of multi)={summary['interm_tbd_pct_of_multi']}% | final `[TBD]`={summary['final_has_tbd_pct']}% | clean drafts={summary['clean_drafts_pct']}% | hallucinated `<file_sync>`={summary['hallucinated_file_sync_pct']}% | clean `<done/>`={summary['clean_done_pct']}% | hit budget={summary['hit_budget_pct']}%",
-        f"- **Math (`math_verify` on final synced draft):** **{summary['math_pass_on_draft']}/{summary['n_samples']} ({summary['math_pass_on_draft_pct']}%)** *(among multi-draft: {summary['math_pass_among_multi_draft_pct']}%; among clean `<done/>`: {summary['math_pass_among_clean_done_pct']}%)*",
+        f"- **Total generated (tok):** student={summary['student_total_gen_tokens']}",
+        f"- **Protocol hygiene:** interm `[TBD]` (of multi)={summary['interm_tbd_pct_of_multi']}% | final `[TBD]`={summary['final_has_tbd_pct']}% | clean drafts={summary['clean_drafts_pct']}% | hallucinated `<file_sync>`={summary['hallucinated_file_sync_pct']}% | clean finish={summary['clean_done_pct']}% | hit budget={summary['hit_budget_pct']}%",
+        f"- **Math (`math_verify`):** **{math_cnt}/{summary['n_samples']} ({math_pct}%)** *(among finished: {summary['math_pass_among_clean_done_pct']}%)*",
         "",
         "## Per-Sample Summary",
         "",
-        "| Sample ID | Diff | Teacher Drafts | Student Init/Tot CoT | Student Drafts (words) | Mid `[TBD]` | Fin `[TBD]` | Leak | H-Sync | `<done/>` | Math |",
+        "| Sample ID | Diff | Teacher Drafts | Student Init/Tot CoT | Student Drafts (words) | Mid `[TBD]` | Fin `[TBD]` | Leak | H-Sync | Done? | Math |",
         "| :--- | :---: | :---: | :---: | :--- | :---: | :---: | :---: | :---: | :---: | :---: |",
     ]
     for r in records:
@@ -422,7 +525,7 @@ def render_report(summary: dict[str, Any], records: list[dict[str, Any]], md_lim
             f"{init_s} / {r['total_cot_tokens']} | {r['num_drafts']} ({sw}) | "
             f"{'Yes' if r['any_interm_tbd'] else 'No'} | {'YES' if r['final_has_tbd'] else 'No'} | "
             f"{'LEAK' if r['any_scratchpad_leak'] else 'No'} | {r['hallucinated_file_sync']} | {done_s} | "
-            f"{'PASS' if r['math_on_draft'] else 'FAIL'} |"
+            f"{'PASS' if r[math_key] else 'FAIL'} |"
         )
 
     for r in records[:md_limit]:
@@ -431,7 +534,7 @@ def render_report(summary: dict[str, Any], records: list[dict[str, Any]], md_lim
                 "",
                 "---",
                 "",
-                f"## `{r['sample_id']}` *(diff={r['difficulty']}, gt=`{r['ground_truth']}`, drafts={r['num_drafts']}, done={r['clean_done']}, math={r['math_on_draft']})*",
+                f"## `{r['sample_id']}` *(diff={r['difficulty']}, gt=`{r['ground_truth']}`, drafts={r['num_drafts']}, done={r['clean_done']}, math={r[math_key]})*",
                 "",
                 f"**Question:** {r['question']}",
                 "",
@@ -445,8 +548,9 @@ def render_report(summary: dict[str, Any], records: list[dict[str, Any]], md_lim
 
 def parse_args() -> EvalConfig:
     """Parse CLI arguments into an `EvalConfig`."""
-    parser = argparse.ArgumentParser(description="Evaluate Stage-1 SFT checkpoint in a live <file_sync> loop via vLLM.")
-    parser.add_argument("--model-dir", required=True, help="Path to checkpoint or final/ directory.")
+    parser = argparse.ArgumentParser(description="Evaluate Stage-1 SFT or standard-CoT baseline via vLLM.")
+    parser.add_argument("--model-dir", required=True, help="Path to checkpoint/final dir or HuggingFace model ID.")
+    parser.add_argument("--mode", choices=("interleaved", "standard"), default="interleaved")
     parser.add_argument("--data-path", default="", help="Optional traces JSONL (defaults to run_config.json).")
     parser.add_argument("--split-manifest", default="", help="Optional split_manifest.json (defaults to run dir).")
     parser.add_argument("--out-dir", default="", help="Output directory for eval artifacts.")
@@ -464,13 +568,13 @@ def parse_args() -> EvalConfig:
 
 
 def main() -> None:
-    """Load held-out val samples and vLLM engine, run live `<file_sync>` rollouts, and save report."""
+    """Load held-out val samples and vLLM engine, run rollouts, and save summary + report."""
     cfg = parse_args()
     out_dir = Path(cfg.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
     samples = load_val_samples(Path(cfg.data_path), cfg.split_manifest, cfg.num_samples)
-    print(f"Loaded {len(samples)} held-out val samples from {cfg.split_manifest}", flush=True)
+    print(f"Loaded {len(samples)} held-out val samples from {cfg.split_manifest} (mode={cfg.mode})", flush=True)
 
     t_load = time.time()
     tokenizer = AutoTokenizer.from_pretrained(cfg.model_dir)
@@ -484,7 +588,10 @@ def main() -> None:
     print(f"Loaded vLLM engine for {cfg.model_dir} in {time.time() - t_load:.1f}s", flush=True)
 
     t0 = time.time()
-    records = run_vllm_rollouts(llm, tokenizer, samples, cfg)
+    if cfg.mode == "standard":
+        records = run_standard_rollouts(llm, tokenizer, samples, cfg)
+    else:
+        records = run_vllm_rollouts(llm, tokenizer, samples, cfg)
     wall_sec = time.time() - t0
 
     summary = summarize_results(records, cfg, wall_sec)
