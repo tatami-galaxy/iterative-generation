@@ -1,4 +1,0 @@
-**Plan:**
-1. Identify the geometric properties of the cone $x^2 + y^2 = z^2$, specifically its axis and half-angle.
-2. Determine the orientation of the plane $2x + y + z - 2 = 0$ relative to the cone's axis.
-3. Compare the angle between the plane and the cone's axis with the cone's half-angle to classify the conic section. [TBD]

@@ -1,9 +1,0 @@
-**The Brain's Reward Pathways and Addiction**
-
-The brain's reward pathways normally reinforce behaviors that help survival by signaling "reward" through dopamine. In addiction, drugs or behaviors cause an abnormally large and/or prolonged dopamine signal, especially in the mesolimbic pathway. This makes the experience highly salient and strengthens memory/learning circuits so cues become triggers for craving. Over time, tolerance and neuroadaptation reduce sensitivity, so more is needed for the same effect, while natural rewards feel less rewarding. At the same time, control-related circuits become less effective, making it harder to inhibit impulses or plan long-term consequences.
-
-**Key Brain Regions Involved**
-
-*   [Brain Region 1: Ventral Tegmental Area (VTA)]
-*   [Brain Region 2: Nucleus Accumbens]
-*   [Brain Region 3: Prefrontal Cortex]

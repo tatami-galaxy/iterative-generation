@@ -1,8 +1,0 @@
-**Brain Reward Pathways and Addiction**
-
-The brain's reward system operates primarily through the release of dopamine, a neurotransmitter that signals pleasure and reinforces behaviors. In the context of addiction, substances or behaviors hijack this pathway, causing excessive dopamine release and leading to neuroadaptations. Over time, the brain reduces its natural sensitivity to dopamine, requiring more of the substance to achieve the same effect (tolerance) and resulting in compulsive use despite negative consequences.
-
-**Key Brain Regions Involved:**
-1. [BRAIN REGION 1]
-2. [BRAIN REGION 2]
-3. [BRAIN REGION 3]

@@ -1,1 +1,0 @@
-"Please share the customer feedback emails or paste the text, and I can provide a breakdown of how often each capital letter A-Z appears. I will count only uppercase letters and ignore lowercase letters, numbers, punctuation, and spaces."
