@@ -4,6 +4,7 @@
 - Add only what the current experiment needs.
 - Refactor working code when it improves simplicity or readability, preserving its behavior.
 - Verify changes with checks appropriate to their scope. Keep experimental settings and results easy to inspect and reproduce.
+- For language model experiments, do not change default generation or other hyperparameters of a model without telling me. 
 
 
 # Response guidelines

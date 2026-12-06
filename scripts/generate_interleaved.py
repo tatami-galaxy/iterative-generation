@@ -307,6 +307,7 @@ def select_breakpoint(
         model=cfg.model,
         prompt=prompt,
         max_tokens=16,
+        # this is fine here
         temperature=0.0,
         stop=["<|im_end|>"],
     )

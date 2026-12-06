@@ -22,15 +22,17 @@ We start with **full-draft overwrites** (`<draft>...</draft>`) to test whether s
 #### SFT Cold-Start (`MiniCPM5-2B-SFT`, DeepMath-103K)
 Full-parameter SFT (`expts/sft/`) on audited, `math_verify`-verified `Qwen/Qwen3.8-27B` traces (`10,143` train with reasoner system prompt; `5,293` train after dropping prompt/environment references for prompt-free raw-question SFT), masking loss on prompt and `<file_sync>` spans. Evaluated on the same 500 held-out problems (`T=0.6`, `top_p=0.95`, `seed=42`):
 
-| Model (Eval Mode) | PASS @ 8k | PASS @ 16k | PASS \| Finish (16k) | Hit Budget (16k) | Any / Multi Draft (16k) |
-| :--- | ---: | ---: | ---: | ---: | :---: |
-| Untouched Base (`standard`, raw Q) | 71.8% | **80.6%** | 89.6% | 10.0% | 0% / 0% |
-| `SFT-500` (`interleaved`, sysprompt) | 51.0% | **58.0%** | 75.1% | 27.2% | 98.2% / 83.0% |
-| `SFT-1k` (`interleaved`, sysprompt) | 54.8% | **57.0%** | 73.3% | 27.2% | 99.4% / 88.6% |
-| `SFT-no-sysprompt` (500 steps, raw Q) | 55.4% | **58.6%** | 75.4% | 26.6% | 95.6% / 76.4% |
+| Model (Eval Mode) | PASS @ 8k | PASS @ 16k | PASS \| Finish (16k) | Hit Budget (16k) | Any / Multi Draft (16k) | Faithful Trace / Trans (16k) |
+| :--- | ---: | ---: | ---: | ---: | :---: | :---: |
+| Untouched Base (`standard`, raw Q) | 71.8% | **80.6%** | 89.6% | 10.0% | 0% / 0% | — |
+| `SFT-500` (`interleaved`, sysprompt) | 51.0% | **58.0%** | 75.1% | 27.2% | 98.2% / 83.0% | 75.8% / 87.0% |
+| `SFT-1k` (`interleaved`, sysprompt) | 54.8% | **57.0%** | 73.3% | 27.2% | 99.4% / 88.6% | 75.7% / 87.7% |
+| `SFT-no-sysprompt` (500 steps, raw Q) | 55.4% | **58.6%** | 75.4% | 26.6% | 95.6% / 76.4% | 71.3% / 83.5% |
 
 - **Native drafting works:** Prompting untouched `MiniCPM5-2B-SFT` yields 0% valid interleaved traces; after prompt-free SFT, it drafts by default on `95.6%` of raw questions (`76.4%` multi-draft, `0.0%` hallucinated `<file_sync>`, `1.0%` prompt-ref meta-talk vs `40.4%` with system prompt).
 - **SFT plateaus ~22 pts below base:** All three SFT runs converge to `57.0–58.6%` at 16k (`-22.0` to `-23.6` pts vs base); doubling steps (`500` → `1k`) or budget (`8k` → `16k`) does not close the gap.
+- **Preserving standard behavior** : When SFT-500 is evaluated in standard (non-drafting) mode at 8k, it still scores 73.8% (vs. 71.8% untouched base at 8k) — so **SFT didn't destroy base math ability**; the drop is specific to the interleaved rollout distribution.
+- **Draft faithfulness baseline (`Qwen/Qwen3.8-27B` audit, cumulative CoT):** Across drafted 16k rollouts, trace-level faithfulness is `71.3–75.8%` (`83.5–87.7%` transition-level; `86.2–87.9%` on the final draft, vs. `96.5%` on teacher data). The dominant failure is `contradicts_thoughts` (`9.9–14.4%` of transitions vs. `3.1–4.3%` major solve-ahead), concentrated in multi-draft revisions and `hit_budget` timeouts (`53.5–62.5%` faithful vs. `77.0–81.0%` on clean finishes). Re-audit after RL to check whether outcome RL improves or erodes draft-CoT faithfulness *(untrained `MiniCPM5-2B-SFT` is too noisy as a judge: `κ = 0.20`, `F1 = 0.31` vs. Qwen)*.
 - **Bottleneck for RL:** Relative to base at 16k, SFT has 2.7× more budget timeouts (`26.6–27.2%` vs `10.0%`) and lower accuracy when finishing cleanly (`73.3–75.4%` vs `89.6%`), primarily from reasoning degradation under the shifted CoT/drafting distribution rather than formatting errors. `SFT-no-sysprompt` is the cleanest cold-start for Stage-1 RL.
 
 ### Stage 2 — Collapse Superseded Drafts (CoT Untouched)
