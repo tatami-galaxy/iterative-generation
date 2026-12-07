@@ -35,6 +35,19 @@ Full-parameter SFT (`expts/sft/`) on audited, `math_verify`-verified `Qwen/Qwen3
 - **Draft faithfulness baseline (`Qwen/Qwen3.8-27B` audit, cumulative CoT):** Across drafted 16k rollouts, trace-level faithfulness is `71.3–75.8%` (`83.5–87.7%` transition-level; `86.2–87.9%` on the final draft, vs. `96.5%` on teacher data). The dominant failure is `contradicts_thoughts` (`9.9–14.4%` of transitions vs. `3.1–4.3%` major solve-ahead), concentrated in multi-draft revisions and `hit_budget` timeouts (`53.5–62.5%` faithful vs. `77.0–81.0%` on clean finishes). Re-audit after RL to check whether outcome RL improves or erodes draft-CoT faithfulness *(untrained `MiniCPM5-2B-SFT` is too noisy as a judge: `κ = 0.20`, `F1 = 0.31` vs. Qwen)*.
 - **Bottleneck for RL:** Relative to base at 16k, SFT has 2.7× more budget timeouts (`26.6–27.2%` vs `10.0%`) and lower accuracy when finishing cleanly (`73.3–75.4%` vs `89.6%`), primarily from reasoning degradation under the shifted CoT/drafting distribution rather than formatting errors. `SFT-no-sysprompt` is the cleanest cold-start for Stage-1 RL.
 
+#### Draft vs. Raw CoT Legibility (State Card Pilot, 100 Val Problems)
+Tested whether a 2B model parses its current reasoning state more accurately from synced drafts (`sft_draft`, `n=735` across all 3 checkpoints) than from raw CoT prefixes (`std_cot` milestone-segmented from untouched base, `n=253`; plus stripped `sft_cot`, `n=735`) via structured JSON State Card extraction (`expts/state_eval/`, `2048`-token bounded thinking, blindly graded by `Qwen/Qwen3.8-27B`):
+
+| Reader | `sft_draft` Acc (Maj Err) | `std_cot` Acc (Maj Err) | `std_cot >=3000w` Acc | `sft_cot` Acc (Maj Err)* |
+| :--- | :---: | :---: | ---: | :---: |
+| Untouched `MiniCPM5-2B-SFT` | **81.9%** (5.0%) | **66.0%** (15.8%) | 42.5% | 52.2% (25.9%) |
+| `SFT-500` (self-reader) | **83.7%** (5.3%) | **57.7%** (26.1%) | 17.5% | 34.6% (48.2%) |
+| `Qwen/Qwen3.8-27B` | **96.2%** (0.8%) | **97.2%** (0.8%) | 90.0% | 91.4% (3.0%) |
+
+- **Small-model length cliff:** `Qwen/Qwen3.8-27B` parses both drafts and raw CoTs near ceiling, whereas untouched `MiniCPM5-2B-SFT` drops sharply on `std_cot` past `1500w` (`71.9–76.2%` at `200–1499w` → `57.5%` at `1500–2999w` → `42.5%` at `>=3000w` and `37.5%` on `hit_budget` loops), while staying flat on `sft_draft` (`~80–84%`, `4–5%` major error).
+- **SFT long-context degradation:** `SFT-500` reads short drafts (`83.7%`) and `<500w` `std_cot` (`80.0–87.7%`) slightly better than untouched base with `<1%` `<draft>` leakage, but degrades steeply on `>=500w` `std_cot` (`60.4%` → `40.0%` → `17.5%`), frequently ignoring everything past the opening ~150 words.
+- **\*`sft_cot` confound:** `sft_cot` scores are inflated against raw CoT because 100% of SFT CoTs start with Qwen boilerplate (`"We need answer math problem..."`), triggering role confusion inside the user turn (`38.3%` empty `settled_results` on `SFT-500`, `11.2%` on base); `sft_draft` vs. `std_cot` is the clean comparison.
+
 ### Stage 2 — Collapse Superseded Drafts (CoT Untouched)
 - **Behavior:** Same interleaved `<think>` / `<draft>` loop, but once `D_{t+1}` is written, the body of `D_t` in context is replaced with a short stub (e.g., `<draft_t superseded/>`), leaving only the active `response.txt` in full while keeping prior CoT intact.
 - **Goal:** Reduce draft tokens and version interference without triggering reasoning amnesia or oscillation.
