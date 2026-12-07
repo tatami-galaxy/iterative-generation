@@ -15,7 +15,7 @@ High-level workflow (see `main()`):
    shared violations and both directions of judge disagreement.
 
 Example:
-    uv run python -m scripts.draft_faith.compare_faithfulness_audits \
+    uv run python -m utils.draft_faith.compare_faithfulness_audits \
         --traces /data/ujan/iterative-generation/runs/sft/MiniCPM5-2B-SFT/eval/final_val500_t16384_s42/eval_traces.jsonl \
         --audit-a /data/ujan/iterative-generation/runs/sft/MiniCPM5-2B-SFT/eval/final_val500_t16384_s42/audit_qwen3.8_27b \
         --name-a Qwen3.8-27B \

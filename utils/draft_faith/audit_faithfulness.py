@@ -14,7 +14,7 @@ High-level workflow (see `main()`):
    untouched.
 
 Example:
-    uv run python -m scripts.draft_faith.audit_faithfulness \
+    uv run python -m utils.draft_faith.audit_faithfulness \
         --input /data/ujan/iterative-generation/data/deepmath_20k_v1/sft_clean.jsonl \
         --out-dir /data/ujan/iterative-generation/data/deepmath_20k_v1/audit_full \
         --filtered-output /data/ujan/iterative-generation/data/deepmath_20k_v1/sft_faithful.jsonl \

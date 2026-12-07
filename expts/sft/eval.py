@@ -34,8 +34,8 @@ from transformers import AutoTokenizer
 from vllm import LLM, SamplingParams
 from vllm.inputs import TokensPrompt
 
-from scripts.prompts import REASONER_SYSTEM_PROMPT
-from scripts.trace_utils import (
+from utils.prompts import REASONER_SYSTEM_PROMPT
+from utils.trace_utils import (
     check_math_match_verify,
     draft_is_incomplete,
     has_meta_confusion,

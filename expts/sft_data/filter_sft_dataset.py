@@ -13,12 +13,12 @@ High-level workflow (see `main()`):
 4. Write the filtered JSONL and a reproducible JSON summary (leaving input files untouched).
 
 Examples:
-    uv run python -m sft_data.filter_sft_dataset \
+    uv run python -m expts.sft_data.filter_sft_dataset \
         --input /data/ujan/iterative-generation/data/deepmath_20k_v1/sft_faithful.jsonl \
         --audit-transitions /data/ujan/iterative-generation/data/deepmath_20k_v1/audit_full/audit_transitions.jsonl \
         --output /data/ujan/iterative-generation/data/deepmath_20k_v1/sft_filtered.jsonl
 
-    uv run python -m sft_data.filter_sft_dataset \
+    uv run python -m expts.sft_data.filter_sft_dataset \
         --input /data/ujan/iterative-generation/data/deepmath_20k_v1/sft_filtered.jsonl \
         --drop-prompt-refs \
         --output /data/ujan/iterative-generation/data/deepmath_20k_v1/sft_filtered_no_prompt_refs.jsonl
