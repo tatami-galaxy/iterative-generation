@@ -35,8 +35,8 @@ Full-parameter SFT (`expts/sft/`) on audited, `math_verify`-verified `Qwen/Qwen3
 - **Draft faithfulness baseline (`Qwen/Qwen3.8-27B` audit, cumulative CoT):** Across drafted 16k rollouts, trace-level faithfulness is `71.3–75.8%` (`83.5–87.7%` transition-level; `86.2–87.9%` on the final draft, vs. `96.5%` on teacher data). The dominant failure is `contradicts_thoughts` (`9.9–14.4%` of transitions vs. `3.1–4.3%` major solve-ahead), concentrated in multi-draft revisions and `hit_budget` timeouts (`53.5–62.5%` faithful vs. `77.0–81.0%` on clean finishes). Re-audit after RL to check whether outcome RL improves or erodes draft-CoT faithfulness *(untrained `MiniCPM5-2B-SFT` is too noisy as a judge: `κ = 0.20`, `F1 = 0.31` vs. Qwen)*.
 - **Bottleneck for RL:** Relative to base at 16k, SFT has 2.7× more budget timeouts (`26.6–27.2%` vs `10.0%`) and lower accuracy when finishing cleanly (`73.3–75.4%` vs `89.6%`), primarily from reasoning degradation under the shifted CoT/drafting distribution rather than formatting errors. `SFT-no-sysprompt` is the cleanest cold-start for Stage-1 RL.
 
-#### Draft vs. Raw CoT Legibility (State Card Pilot, 100 Val Problems)
-Tested whether a 2B model parses its current reasoning state more accurately from synced drafts (`sft_draft`, `n=735` across all 3 checkpoints) than from raw CoT prefixes (`std_cot` milestone-segmented from untouched base, `n=253`; plus stripped `sft_cot`, `n=735`) via structured JSON State Card extraction (`expts/state_eval/`, `2048`-token bounded thinking, blindly graded by `Qwen/Qwen3.8-27B`):
+#### Draft vs. Raw CoT Legibility 
+Tested whether a 2B model parses its current reasoning state more accurately from synced drafts than from raw CoT prefixes via structured JSON State Card extraction :
 
 | Reader | `sft_draft` Acc (Maj Err) | `std_cot` Acc (Maj Err) | `std_cot >=3000w` Acc | `sft_cot` Acc (Maj Err)* |
 | :--- | :---: | :---: | ---: | :---: |
