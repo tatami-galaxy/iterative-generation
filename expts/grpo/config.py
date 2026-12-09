@@ -77,7 +77,7 @@ class TrainingConfig(GRPOConfig):
     # TRL's rollout_func does not forward vLLM candidate sampling masks (top_p=0.95, top_k=0),
     # and GRPOConfig rejects vllm_importance_sampling_correction=True when top_p < 1.0 and top_k == 0.
     vllm_importance_sampling_correction: bool = False
-    logging_steps: float = 1
+    logging_steps: float = 10
     eval_strategy: str = "steps"
     eval_steps: float = 50
     save_strategy: str = "steps"
