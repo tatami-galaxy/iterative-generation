@@ -38,15 +38,14 @@ Full-parameter SFT (`expts/sft/`) on audited, `math_verify`-verified `Qwen/Qwen3
 #### Draft vs. Raw CoT Legibility 
 Tested whether a 2B model parses its current reasoning state more accurately from synced drafts than from raw CoT prefixes via structured JSON State Card extraction :
 
-| Reader | `sft_draft` Acc (Maj Err) | `std_cot` Acc (Maj Err) | `std_cot >=3000w` Acc | `sft_cot` Acc (Maj Err)* |
-| :--- | :---: | :---: | ---: | :---: |
-| Untouched `MiniCPM5-2B-SFT` | **81.9%** (5.0%) | **66.0%** (15.8%) | 42.5% | 52.2% (25.9%) |
-| `SFT-500` (self-reader) | **83.7%** (5.3%) | **57.7%** (26.1%) | 17.5% | 34.6% (48.2%) |
-| `Qwen/Qwen3.8-27B` | **96.2%** (0.8%) | **97.2%** (0.8%) | 90.0% | 91.4% (3.0%) |
+| Reader | `sft_draft` Acc (Maj Err) | `std_cot` Acc (Maj Err) | `std_cot >=3000w` Acc | 
+| :--- | :---: | :---: | ---: | 
+| Untouched `MiniCPM5-2B-SFT` | **81.9%** (5.0%) | **66.0%** (15.8%) | 42.5% |
+| `SFT-500` (self-reader) | **83.7%** (5.3%) | **57.7%** (26.1%) | 17.5% |
+| `Qwen/Qwen3.8-27B` | **96.2%** (0.8%) | **97.2%** (0.8%) | 90.0% |
 
 - **Small-model length cliff:** `Qwen/Qwen3.8-27B` parses both drafts and raw CoTs near ceiling, whereas untouched `MiniCPM5-2B-SFT` drops sharply on `std_cot` past `1500w` (`71.9–76.2%` at `200–1499w` → `57.5%` at `1500–2999w` → `42.5%` at `>=3000w` and `37.5%` on `hit_budget` loops), while staying flat on `sft_draft` (`~80–84%`, `4–5%` major error).
-- **SFT long-context degradation:** `SFT-500` reads short drafts (`83.7%`) and `<500w` `std_cot` (`80.0–87.7%`) slightly better than untouched base with `<1%` `<draft>` leakage, but degrades steeply on `>=500w` `std_cot` (`60.4%` → `40.0%` → `17.5%`), frequently ignoring everything past the opening ~150 words.
-- **\*`sft_cot` confound:** `sft_cot` scores are inflated against raw CoT because 100% of SFT CoTs start with Qwen boilerplate (`"We need answer math problem..."`), triggering role confusion inside the user turn (`38.3%` empty `settled_results` on `SFT-500`, `11.2%` on base); `sft_draft` vs. `std_cot` is the clean comparison.
+- **SFT long-context degradation:** `SFT-500` reads short drafts (`83.7%`) and `<500w` `std_cot` (`80.0–87.7%`) slightly better than untouched base with `<1%` `<draft>` leakage, but degrades steeply on `>=500w` `std_cot` (`60.4%` → `40.0%` → `17.5%`), frequently ignoring everything past the opening ~150 words. `sft_draft` vs. `std_cot` is the clean comparison.
 
 ### Stage 2 — Collapse Superseded Drafts (CoT Untouched)
 - **Behavior:** Same interleaved `<think>` / `<draft>` loop, but once `D_{t+1}` is written, the body of `D_t` in context is replaced with a short stub (e.g., `<draft_t superseded/>`), leaving only the active `response.txt` in full while keeping prior CoT intact.
