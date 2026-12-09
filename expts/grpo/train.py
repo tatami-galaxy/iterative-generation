@@ -14,28 +14,28 @@ High-level workflow (see `main()`):
 Commands (run from repository root on 2 free GPUs, e.g. GPUs 2 and 3):
 
 1. Option A (`draft_only`: score final synced response.txt only) on SFT-500:
-    CUDA_VISIBLE_DEVICES=2,3 uv run accelerate launch --num_processes 2 --mixed_precision bf16 -m expts.rl.train \
+    CUDA_VISIBLE_DEVICES=2,3 uv run accelerate launch --num_processes 2 --mixed_precision bf16 -m expts.grpo.train \
         --model_name /data/ujan/iterative-generation/runs/sft/MiniCPM5-2B-SFT-500/final \
         --reward_mode draft_only \
         --use_system_prompt true \
         --run_name MiniCPM5-2B-GRPO-sft500-draft_only
 
 2. Option B (`draft_or_post`: fallback to post-</think> text when 0 drafts) on SFT-500:
-    CUDA_VISIBLE_DEVICES=2,3 uv run accelerate launch --num_processes 2 --mixed_precision bf16 -m expts.rl.train \
+    CUDA_VISIBLE_DEVICES=2,3 uv run accelerate launch --num_processes 2 --mixed_precision bf16 -m expts.grpo.train \
         --model_name /data/ujan/iterative-generation/runs/sft/MiniCPM5-2B-SFT-500/final \
         --reward_mode draft_or_post \
         --use_system_prompt true \
         --run_name MiniCPM5-2B-GRPO-sft500-draft_or_post
 
 3. Prompt-free cold-start (`SFT-no-sysprompt`, Option A or B):
-    CUDA_VISIBLE_DEVICES=2,3 uv run accelerate launch --num_processes 2 --mixed_precision bf16 -m expts.rl.train \
+    CUDA_VISIBLE_DEVICES=2,3 uv run accelerate launch --num_processes 2 --mixed_precision bf16 -m expts.grpo.train \
         --model_name /data/ujan/iterative-generation/runs/sft/MiniCPM5-2B-SFT-no-sysprompt/final \
         --reward_mode draft_only \
         --use_system_prompt false \
         --run_name MiniCPM5-2B-GRPO-nosys-draft_only
 
 4. Single-GPU variant (e.g. GPU 2 only; keeps 64 completions/step = 8 prompts x 8 rollouts):
-    CUDA_VISIBLE_DEVICES=2 uv run python -m expts.rl.train \
+    CUDA_VISIBLE_DEVICES=2 uv run python -m expts.grpo.train \
         --model_name /data/ujan/iterative-generation/runs/sft/MiniCPM5-2B-SFT-500/final \
         --reward_mode draft_only \
         --use_system_prompt true \

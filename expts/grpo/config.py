@@ -153,7 +153,7 @@ def parse_config(
     if args.run_name is None:
         args.run_name = f"grpo-{model_label}-{rollout.reward_mode}-{prompt_tag}-s{args.seed}"
     if args.output_dir == "trainer_output":
-        args.output_dir = f"/data/ujan/iterative-generation/runs/rl/{args.run_name}"
+        args.output_dir = f"/data/ujan/iterative-generation/runs/grpo/{args.run_name}"
 
     if data.eval_size == 0:
         args.eval_strategy = "no"
