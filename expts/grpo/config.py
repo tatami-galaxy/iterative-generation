@@ -59,10 +59,10 @@ class TrainingConfig(GRPOConfig):
     num_generations_eval: int | None = 1
     max_completion_length: int = 8192
     # MiniCPM5's 130k vocab uses ~37 GiB at bs=1, seq=8400 with TRL's fused LM head (~67 GiB at bs=2).
-    per_device_train_batch_size: int = 1
+    per_device_train_batch_size: int = 2
     per_device_eval_batch_size: int = 8
     # On 2 GPUs: 1 * 2 * 64 = 128 completions/step (16 prompts x 8 rollouts). On 1 GPU: 64 (8 prompts x 8).
-    gradient_accumulation_steps: int = 64
+    gradient_accumulation_steps: int = 32
     bf16: bool = True
     gradient_checkpointing: bool = True
     gradient_checkpointing_kwargs: dict | str | None = field(

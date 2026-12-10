@@ -13,6 +13,7 @@ import re
 from typing import Any
 
 from transformers import PreTrainedTokenizerBase
+import torch
 from vllm import SamplingParams
 
 from utils.trace_utils import (
@@ -221,6 +222,8 @@ def make_stage1_rollout_func(
         if vg.mode == "colocate" and vg.enable_sleep_mode:
             if vg._llm_weights_sleeping:
                 vg.sync_weights()
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
             vg.llm.wake_up(tags=["kv_cache"])
 
         try:
