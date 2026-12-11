@@ -66,6 +66,16 @@ def parse_args() -> argparse.Namespace:
         help="Eval directory containing `eval_traces.jsonl` and `audit_qwen3.8_27b/audit_transitions.jsonl`.",
     )
     parser.add_argument(
+        "--traces-jsonl",
+        default="",
+        help="Optional direct path to traces JSONL (supports both student eval_traces.jsonl and teacher sft_filtered.jsonl).",
+    )
+    parser.add_argument(
+        "--split-manifest",
+        default="",
+        help="Optional split_manifest.json; when set, keeps only sample_ids in `val_ids`.",
+    )
+    parser.add_argument(
         "--audit-jsonl",
         default="",
         help="Optional explicit path to `audit_transitions.jsonl` (defaults to `<eval-dir>/audit_qwen3.8_27b/audit_transitions.jsonl`).",
@@ -162,11 +172,19 @@ def build_items(
         if nd == 0:
             continue
 
-        clean_done = bool(trace.get("clean_done", False))
-        hit_budget = bool(trace.get("hit_budget", False))
-        gt = trace["ground_truth"]
+        # Normalize metadata across student `eval_traces.jsonl` and teacher `sft_filtered.jsonl` schemas.
+        meta = trace.get("metadata") or {}
+        gt = trace["ground_truth"] if "ground_truth" in trace else meta["final_answer"]
+        difficulty = trace["difficulty"] if "difficulty" in trace else meta.get("difficulty")
         question = trace["question"]
-        difficulty = trace.get("difficulty")
+        if "clean_done" in trace:
+            clean_done = bool(trace["clean_done"])
+            hit_budget = bool(trace.get("hit_budget", False))
+            trace_math_pass = bool(trace.get("math_on_draft", False))
+        else:
+            hit_budget = bool(trace.get("hit_max_steps", False))
+            clean_done = (not hit_budget) and trace.get("assistant_trace", "").rstrip().endswith("</think>\n<done/>")
+            trace_math_pass = bool(trace.get("answer_match", False))
 
         pending_trs = extract_transitions(trace, grounding_mode="pending")
         cum_trs = extract_transitions(trace, grounding_mode="cumulative")
@@ -179,13 +197,15 @@ def build_items(
                 post1_chunks.append(p_tr.grounding_thoughts.strip())
 
             # Exclude completed final drafts (they normally already contain the final answer).
-            if v == nd and clean_done:
+            if (v == nd and clean_done) or p_tr.is_final_pass:
                 skipped_final_clean += 1
                 continue
 
             stage = "intermediate" if v < nd else ("last_timeout" if hit_budget else "last_incomplete")
             draft_text = c_tr.new_draft.strip()
             cot_text = c_tr.grounding_thoughts.strip()
+            if v >= 2 and v not in full_prefixes:
+                raise ValueError(f"{sid} v{v}: failed to extract full_prefix from assistant_trace.")
             full_pref_text = full_prefixes.get(v, cot_text)
 
             # Check post-v1 draft/TBD back-references and stray <draft> tags in stripped CoT.
@@ -239,7 +259,7 @@ def build_items(
                 "draft_version": v,
                 "num_drafts": nd,
                 "stage": stage,
-                "trace_math_pass": bool(trace.get("math_on_draft", False)),
+                "trace_math_pass": trace_math_pass,
                 "trace_clean_done": clean_done,
                 "trace_hit_budget": hit_budget,
                 "draft_has_tbd": draft_is_incomplete(draft_text),
@@ -299,7 +319,7 @@ def build_items(
                     "draft_version": 0,
                     "num_drafts": nd,
                     "stage": "baseline",
-                    "trace_math_pass": bool(trace.get("math_on_draft", False)),
+                    "trace_math_pass": trace_math_pass,
                     "trace_clean_done": clean_done,
                     "trace_hit_budget": hit_budget,
                     "draft_has_tbd": False,
@@ -373,16 +393,21 @@ def build_items(
 
 
 def main() -> None:
-    """Load audited Stage-1 eval traces, filter post-v1 draft refs, and export continuation items."""
+    """Load audited Stage-1 traces, filter post-v1 draft refs, and export continuation items."""
     args = parse_args()
     eval_dir = Path(args.eval_dir)
-    traces_path = eval_dir / "eval_traces.jsonl"
+    traces_path = Path(args.traces_jsonl) if args.traces_jsonl else (eval_dir / "eval_traces.jsonl")
     audit_path = Path(args.audit_jsonl) if args.audit_jsonl else (eval_dir / "audit_qwen3.8_27b" / "audit_transitions.jsonl")
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    source_name = args.source_name or eval_dir.parent.parent.name
+    source_name = args.source_name or (traces_path.parent.name if args.traces_jsonl else eval_dir.parent.parent.name)
     traces = load_jsonl(traces_path)
+    if args.split_manifest:
+        manifest = json.loads(Path(args.split_manifest).read_text(encoding="utf-8"))
+        val_order = list(manifest["val_ids"])
+        by_id = {t["sample_id"]: t for t in traces}
+        traces = [by_id[sid] for sid in val_order if sid in by_id]
     audits = load_audit_verdicts(audit_path)
 
     items, dropped, summary = build_items(
@@ -391,7 +416,8 @@ def main() -> None:
         source_name=source_name,
         filter_post1_refs=args.filter_post1_refs,
     )
-    summary["eval_dir"] = str(eval_dir.resolve())
+    summary["traces_jsonl"] = str(traces_path.resolve())
+    summary["split_manifest"] = str(Path(args.split_manifest).resolve()) if args.split_manifest else None
     summary["audit_jsonl"] = str(audit_path.resolve()) if audit_path.is_file() else None
 
     items_path = out_dir / "items.jsonl"

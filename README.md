@@ -36,7 +36,7 @@ Full-parameter SFT (`expts/sft/`) on audited, `math_verify`-verified `Qwen/Qwen3
 - **Bottleneck for RL:** Relative to base at 16k, SFT has 2.7× more budget timeouts (`26.6–27.2%` vs `10.0%`) and lower accuracy when finishing cleanly (`73.3–75.4%` vs `89.6%`), primarily from reasoning degradation under the shifted CoT/drafting distribution rather than formatting errors. `SFT-no-sysprompt` is the cleanest cold-start for Stage-1 RL.
 
 #### Draft vs. Raw CoT Legibility 
-Tested whether a 2B model parses its current reasoning state more accurately from synced drafts than from raw CoT prefixes via structured JSON State Card extraction :
+Tested whether a 2B model parses its current reasoning state more accurately from synced drafts than from raw CoT prefixes via structured JSON State Card extraction (std_cot : Untouched MiniCPM5-2B-SFT in standard mode) :
 
 | Reader | `sft_draft` Acc (Maj Err) | `std_cot` Acc (Maj Err) | `std_cot >=3000w` Acc | 
 | :--- | :---: | :---: | ---: | 
@@ -46,6 +46,17 @@ Tested whether a 2B model parses its current reasoning state more accurately fro
 
 - **Small-model length cliff:** `Qwen/Qwen3.8-27B` parses both drafts and raw CoTs near ceiling, whereas untouched `MiniCPM5-2B-SFT` drops sharply on `std_cot` past `1500w` (`71.9–76.2%` at `200–1499w` → `57.5%` at `1500–2999w` → `42.5%` at `>=3000w` and `37.5%` on `hit_budget` loops), while staying flat on `sft_draft` (`~80–84%`, `4–5%` major error).
 - **SFT long-context degradation:** `SFT-500` reads short drafts (`83.7%`) and `<500w` `std_cot` (`80.0–87.7%`) slightly better than untouched base with `<1%` `<draft>` leakage, but degrades steeply on `>=500w` `std_cot` (`60.4%` → `40.0%` → `17.5%`), frequently ignoring everything past the opening ~150 words. `sft_draft` vs. `std_cot` is the clean comparison.
+
+#### Draft vs. Raw CoT Continuation Utility
+Tested whether untouched `MiniCPM5-2B-SFT` solves held-out problems more accurately when continuing (`expts/continuation_eval/`, user-prompt handoff, `k=4`, `16k` new tok, `T=0.6`, `top_p=0.95`) from a faithful intermediate draft (`D_v`) vs. its preceding cumulative raw CoT (`C_{<=v}`), full interleaved prefix (`v2+`), or from scratch (`NoPrefix`), excluding final drafts and post-`v1` draft-ref transitions:
+
+| Trace Source (Faithful Pairs) | `Draft` | `CoT` (`Δ D−C`) | `FullPref` (`v2+`) | `NoPref` | `v4+` (`D / C / NP`) | HitBudg (`D / C`) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| `SFT-no-sysprompt` (`n=659`) | **73.0%** | 66.2% (**+6.9**) | 54.7% *(D +10.8)* | 73.3% | **57.7%** / 42.3% / 58.0% | 10.9% / 17.2% |
+| `Qwen/Qwen3.8-27B` (`n=896`) | **80.3%** | 75.6% (**+4.7**) | 71.9% *(D +5.2)* | 76.6% | **75.4%** / 54.0% / 65.9% | 8.3% / 11.9% |
+
+- **Gains grow with depth/length and hold on clean teacher CoTs:** Even on short, 100%-passing Qwen 27B CoTs (`mean 248w`), `Draft` beats `CoT` (`+4.7` overall; `+19.4` at `500–1499w`; `+21.4` at `v4+`), `FullPref` (`+5.2` overall; `+12.7` at `v4+`), and `NoPref` (`+3.7` overall, `-23%` gen tok; `+9.5` at `v4+`), driven largely by slashing 16k timeouts (`8.3%` vs `11.9%`; `15.1%` vs `32.1%` at `v4+`) *(caveat: user-prompt framing and Qwen's terse CoT style may penalize cross-model raw CoT)*.
+- **Good-vs-bad prefix split & Stage-2/3 signal:** On `SFT-no-sysprompt`, `Draft` ties `NoPref` overall because gains on good traces (`orig_pass`: `87.4%` vs `83.8%`, `-1.6k` gen tok) are offset by anchoring on flawed traces (`orig_fail_done`: `64.8%` vs `73.7%`), while still outperforming `CoT` even on unfaithful transitions (`67.4%` vs `56.5%`, where CoTs are 2× longer). Crucially, append-only `FullPref` degrades even untouched `MiniCPM5-2B-SFT` to `54.7%` (`28.7%` timeouts), directly motivating Stage 2/3 context pruning onto `D_t`.
 
 ### Stage 2 — Collapse Superseded Drafts (CoT Untouched)
 - **Behavior:** Same interleaved `<think>` / `<draft>` loop, but once `D_{t+1}` is written, the body of `D_t` in context is replaced with a short stub (e.g., `<draft_t superseded/>`), leaving only the active `response.txt` in full while keeping prior CoT intact.
