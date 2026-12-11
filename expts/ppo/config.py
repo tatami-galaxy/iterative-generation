@@ -49,7 +49,7 @@ class PPOConfig(GRPOConfig):
     vllm_gpu_memory_utilization: float = 0.45
     vllm_max_model_length: int | None = 10240
     vllm_importance_sampling_correction: bool = False
-    logging_steps: float = 1
+    logging_steps: float = 10
     eval_strategy: str = "steps"
     eval_steps: float = 50
     save_strategy: str = "steps"
