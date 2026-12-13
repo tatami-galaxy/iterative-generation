@@ -1,18 +1,24 @@
 # Iterative Response Generation
 
-Exploring how to train small LLMs to construct a response iteratively as a mutable text file, instead of producing a long CoT followed by the final answer.
+Exploring how to train small LLMs to construct a response iteratively as a mutable text file, instead of producing a long CoT followed by the final answer. We have two threads currently : 
+
+- **Self draft:** The model itself is in charge of the text file / response. It reasons in its CoT, then updates the response or draft as needed before continuing to reason.
+- **Separate drafter:** The model reasons in its CoT and a separate drafter updates the draft given the previous draft and the CoT that followed.
 
 ## Motivation
 
-- **Separate thinking from the constructed response:** Allow CoT to be as free-form as needed while progressively building and revising `response.txt`.
-- **Cleaner RL credit assignment:** Evaluate and assign credit on structured intermediate response states `D_1 → D_2 → ... → D_T` instead of grading long, messy CoTs directly.
-- **Live output constraints:** Apply arbitrary verifiable constraints (word limits, formatting, linters, tests, structural checks) to `response.txt` during generation (and potentiall training) so the model can iteratively converge on them.
+The motivations can be manyfold depending on how we implement this.
+
+- **Free form CoT:** This applies to the self draft mechanism. This might allow the CoT to be as free-form as needed while progressively building and revising `response.txt`.
+- **Semantic CoT:** If we have drafter that is trained to draft faithfully given the previous draft and the following CoT, then it might force the model to produce semantically meaningful CoT.
+- **Cleaner RL credit assignment:** Credit assignment on the drafts `D_1 → D_2 → ... → D_T` might be easier than grading long, messy CoTs directly. For the separate drafter setup, we could model the drafts as states and the intermediate CoTs as actions. The drafter is then in charge of environment transitions.
+- **Live output constraints:** `response.txt` is always visible to the user providing greater interpretability of the reasoning process. We could also apply arbitrary verifiable constraints (word limits, formatting, linters, tests, structural checks) to `response.txt` during generation (and potentially training) so the model can iteratively converge on them.
 
 ---
 
-## Experimental Stages
+## Self Draft
 
-We start with **full-draft overwrites** (`<draft>...</draft>`) to test whether small models can reliably learn the iterative drafting behavior before introducing localized edit primitives (`str_replace`, `hashline`, or stable block IDs).
+We start with `self draft` and full-draft overwrites to test whether small models can reliably learn the iterative drafting behavior before introducing localized edit primitives (`str_replace`, `hashline`).
 
 ### Stage 1 — Append-Only CoT + Synced Full-Draft Overwrites
 - **Behavior:** The model alternates short `<think>` blocks and `<draft> D_t </draft>` updates in an append-only stream until emitting `<done/>`. Each `D_t` overwrites `response.txt` (optionally returning live deterministic constraint diagnostics).
@@ -32,8 +38,8 @@ Full-parameter SFT (`expts/sft/`) on audited, `math_verify`-verified `Qwen/Qwen3
 - **Native drafting works:** Prompting untouched `MiniCPM5-2B-SFT` yields 0% valid interleaved traces; after prompt-free SFT, it drafts by default on `95.6%` of raw questions (`76.4%` multi-draft, `0.0%` hallucinated `<file_sync>`, `1.0%` prompt-ref meta-talk vs `40.4%` with system prompt).
 - **SFT plateaus ~22 pts below base:** All three SFT runs converge to `57.0–58.6%` at 16k (`-22.0` to `-23.6` pts vs base); doubling steps (`500` → `1k`) or budget (`8k` → `16k`) does not close the gap.
 - **Preserving standard behavior** : When SFT-500 is evaluated in standard (non-drafting) mode at 8k, it still scores 73.8% (vs. 71.8% untouched base at 8k) — so **SFT didn't destroy base math ability**; the drop is specific to the interleaved rollout distribution.
-- **Draft faithfulness baseline (`Qwen/Qwen3.8-27B` audit, cumulative CoT):** Across drafted 16k rollouts, trace-level faithfulness is `71.3–75.8%` (`83.5–87.7%` transition-level; `86.2–87.9%` on the final draft, vs. `96.5%` on teacher data). The dominant failure is `contradicts_thoughts` (`9.9–14.4%` of transitions vs. `3.1–4.3%` major solve-ahead), concentrated in multi-draft revisions and `hit_budget` timeouts (`53.5–62.5%` faithful vs. `77.0–81.0%` on clean finishes). Re-audit after RL to check whether outcome RL improves or erodes draft-CoT faithfulness *(untrained `MiniCPM5-2B-SFT` is too noisy as a judge: `κ = 0.20`, `F1 = 0.31` vs. Qwen)*.
-- **Bottleneck for RL:** Relative to base at 16k, SFT has 2.7× more budget timeouts (`26.6–27.2%` vs `10.0%`) and lower accuracy when finishing cleanly (`73.3–75.4%` vs `89.6%`), primarily from reasoning degradation under the shifted CoT/drafting distribution rather than formatting errors. `SFT-no-sysprompt` is the cleanest cold-start for Stage-1 RL.
+- **Draft faithfulness baseline (`Qwen/Qwen3.8-27B` audit, cumulative CoT):** Across drafted 16k rollouts, trace-level faithfulness is `71.3–75.8%` (`83.5–87.7%` transition-level; `86.2–87.9%` on the final draft, vs. `96.5%` on teacher data). Re-audit after RL to check whether outcome RL improves or erodes draft-CoT faithfulness *(untrained `MiniCPM5-2B-SFT` is too noisy as a judge: `κ = 0.20`, `F1 = 0.31` vs. Qwen)*.
+- **Bottleneck for RL:** Relative to base at 16k, SFT has 2.7× more budget timeouts (`26.6–27.2%` vs `10.0%`) and lower accuracy when finishing cleanly (`73.3–75.4%` vs `89.6%`), primarily from reasoning degradation under the shifted CoT/drafting distribution rather than formatting errors. **`SFT-no-sysprompt` is the cleanest cold-start for Stage-1 RL**.
 
 #### Draft vs. Raw CoT Legibility 
 Tested whether a 2B model parses its current reasoning state more accurately from synced drafts than from raw CoT prefixes via structured JSON State Card extraction (std_cot : Untouched MiniCPM5-2B-SFT in standard mode) :
@@ -68,12 +74,18 @@ Tested whether untouched `MiniCPM5-2B-SFT` solves held-out problems more accurat
 
 ---
 
-## Key Diagnostics & Pitfalls to Track
+## Separate Drafter
 
-- **Collapse to think-then-write:** Model delays writing `D_1` until the end of a long CoT instead of drafting early.
-- **Stopping failure:** Premature `<done/>` corresponding to fluent early drafts vs. endless lateral paraphrasing.
-- **Constraint regression rate:** Fixing one constraint via full overwrite accidentally breaking an already-satisfied constraint.
-- **Amnesia & oscillation (Stage 3):** Pruning/editing CoT erasing rejected hypotheses or epistemic uncertainty, or causing CoT notes to leak into `response.txt`.
+Here we model the drafts as states and the intermediate CoTs as actions. This is also possible for the `self draft` setup but then we would need separate policies for CoT and draft generations. Here the policy is only concerned with CoT generation. A separate drafter handles state transitions by reading	the previous state (draft in `response.txt`) and the following CoT and constructing the next state.
+
+### Stage 1 — Drafter SFT Training
+
+- **Behavior:** We want the drafter to be semantically faithful to the previous state $s_{t-1}$ and action $a_t$. It should not infer attributes of $s_t$ that’s not present in $s_{t-1}$ or $a_t$. We will create synthetic data to SFT train a small drafter to this end.
+-  **Goal:** If the drafter is faithful and reliable, the actions of the model need to semantically meaningful to drive meaningful changes to the state.
+
+We will later also look at RL training of the drafter and perhaps jointly training the drafter and the model after drafter pre-training.
+
+
 
 ## Closest Related Work
 
