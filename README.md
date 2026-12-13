@@ -76,16 +76,20 @@ Tested whether untouched `MiniCPM5-2B-SFT` solves held-out problems more accurat
 
 ## Separate Drafter
 
-Here we model the drafts as states and the intermediate CoTs as actions. This is also possible for the `self draft` setup but then we would need separate policies for CoT and draft generations. Here the policy is only concerned with CoT generation. A separate drafter handles state transitions by reading	the previous state (draft in `response.txt`) and the following CoT and constructing the next state.
+Here we model the drafts as states and the intermediate CoTs as actions. This is also possible for the `self draft` setup but then we would need separate policies for CoT and draft generations. Here the policy is only concerned with CoT generation. A separate drafter handles state transitions by reading the previous state (draft in `response.txt`) and the following CoT and constructing the next state.
 
 ### Stage 1 — Drafter SFT Training
 
-- **Behavior:** We want the drafter to be semantically faithful to the previous state $s_{t-1}$ and action $a_t$. It should not infer attributes of $s_t$ that’s not present in $s_{t-1}$ or $a_t$. We will create synthetic data to SFT train a small drafter to this end.
--  **Goal:** If the drafter is faithful and reliable, the actions of the model need to semantically meaningful to drive meaningful changes to the state.
+- **Behavior:** We want the drafter to be semantically faithful to the previous state $s_{t-1}$ and action $a_t$. It should not infer attributes of $s_t$ that are not present in $s_{t-1}$ or $a_t$. We will create synthetic data to SFT-train a small drafter to this end.
+- **Goal:** If the drafter is faithful and reliable, the actions of the model need to be semantically meaningful to drive meaningful changes to the state.
+- **Dedicated small SFT drafter + student CoT coverage:** Fine-tune a small specialized model (e.g., 2B–8B) for `(x, D_t, c_t) -> D_{t+1}` transitions (following the ReSumTool / InftyThink pattern, where dedicated small state-updaters beat much larger generic models). Seed from audited teacher transitions in `deepmath_20k_v1`, and include transitions built over actual noisy/flawed 2B student rollouts so the drafter generalizes beyond clean teacher CoTs.
+- **Avoid clean-only SFT (counterfactual & flawed CoTs):** Training solely on clean, verified teacher traces teaches parametric override—the drafter learns to silently fix math errors and solve ahead. Explicitly include incomplete/mid-calculation CoTs (keep `[TBD]` or return `NO_CHANGE`), flawed CoTs (faithfully record the CoT's mistake instead of correcting it), contradictory CoTs, and adversarial hint-only ("finish this for me") CoTs (must refuse to advance).
+- **Contrastive preference alignment (DPO/CPO):** Where pure SFT under-corrects parametric solve-ahead, follow SFT with faithfulness preference pairs `(strict_faithful, solved_ahead / contradicts_thoughts)` auto-labeled by `utils/draft_faith/audit_faithfulness.py` (analogous to Context-DPO / factual-summarization CPO). Optionally ablate how much of the problem `x` the drafter sees, or use Context-Aware Decoding (`P(D_{t+1} | x, D_t, c_t)` contrasted against `P(D_{t+1} | x, D_t)`) as a diagnostic.
+- **Anti-exploitation gate before RL:** When training a policy via turn-level PPO against a frozen neural drafter, the drafter acts as a learned world model and is vulnerable to policy exploitation (especially *solve-ahead hacking*, where the policy emits vague hints to offload reasoning onto the drafter). Run the frozen drafter at `T = 0` to eliminate transition variance in TD errors, keep per-turn `c_t` short (avoiding the 2B comprehension cliff), and adversarially stress-test for zero solve-ahead before starting RL.
 
 We will later also look at RL training of the drafter and perhaps jointly training the drafter and the model after drafter pre-training.
 
-
+---
 
 ## Closest Related Work
 
@@ -93,4 +97,8 @@ We will later also look at RL training of the drafter and perhaps jointly traini
 - **Plantain** (Liang et al., Google DeepMind, `arXiv:2512.03176`) & **Interleaved Reasoning via RL** (Xie et al., `arXiv:2505.19640`) — short CoT interleaved with early plans/partial outputs (append-only).
 - **PEER** (Schick et al., Meta AI, ICLR 2023, `arXiv:2208.11663`) & **AgentCPM-Report** (Li et al., `arXiv:2602.06540`) — building and revising a mutable draft/outline incrementally from scratch.
 - **The Markovian Thinker / Delethink** (Aghajohari et al., `arXiv:2510.06557`) — chunked RL with CoT resets and learned textual carryover on small (1.5B) models.
+- **ReSum / ReSumTool** (Wu et al., `arXiv:2509.13313`), **InftyThink / InftyThink+** (Yan et al., ICLR 2026, `arXiv:2503.06692`, `arXiv:2602.06960`), **IterResearch** (`arXiv:2511.07327`), and **MemAgent** (Yu et al., ICLR 2026 Oral, `arXiv:2507.02259`) — Markovian iterative reasoning and dedicated/learned state summarizers that overwrite a compact workspace state between turns.
+- **Context-Folding / FoldGRPO** (Sun et al., `arXiv:2510.11967`), **SUPO** (Lu et al., `arXiv:2510.06727`), and **ActiveContext** (Li et al., `arXiv:2604.11462`) — decoupling context curation/summarization from reasoning and optimizing both via RL.
 - **SCoRe** (Kumar et al., ICLR 2025, `arXiv:2409.12917`), **PAG** (Jiang et al., `arXiv:2506.10406`), **MRT** (Qu et al., ICML 2025, `arXiv:2503.07572`), and **AnytimeReasoner / BRPO** (`arXiv:2505.13438`) — RL training recipes for multi-turn revision, selective stopping, and dense intermediate progress credit.
+- **Context-DPO** (Bi et al., ACL 2025 Findings, `arXiv:2412.15280`), **CPO for Factual Summarization** (Feng et al., EMNLP 2024 Findings, `arXiv:2310.19347`), and **Context-Aware Decoding (CAD)** (Shi et al., NAACL 2024, `arXiv:2305.14739`) — enforcing strict context-faithfulness and suppressing parametric override / unsupported inferences via contrastive preference alignment and decoding.
+- **DreamGym** (`arXiv:2511.03773`), **WMA** (Chae et al., ICLR 2025, `arXiv:2410.13232`), and **WebDreamer** (Gu et al., NeurIPS 2024, `arXiv:2411.06559`) — text-based LLM world models for state transitions, transition-focused state diffs, and mitigating policy exploitation of frozen neural simulators during RL.
