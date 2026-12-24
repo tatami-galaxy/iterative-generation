@@ -64,6 +64,25 @@ Tested whether untouched `MiniCPM5-2B-SFT` solves held-out problems more accurat
 - **Gains grow with depth/length and hold on clean teacher CoTs:** Even on short, 100%-passing Qwen 27B CoTs (`mean 248w`), `Draft` beats `CoT` (`+4.7` overall; `+19.4` at `500–1499w`; `+21.4` at `v4+`), `FullPref` (`+5.2` overall; `+12.7` at `v4+`), and `NoPref` (`+3.7` overall, `-23%` gen tok; `+9.5` at `v4+`), driven largely by slashing 16k timeouts (`8.3%` vs `11.9%`; `15.1%` vs `32.1%` at `v4+`) *(caveat: user-prompt framing and Qwen's terse CoT style may penalize cross-model raw CoT)*.
 - **Good-vs-bad prefix split & Stage-2/3 signal:** On `SFT-no-sysprompt`, `Draft` ties `NoPref` overall because gains on good traces (`orig_pass`: `87.4%` vs `83.8%`, `-1.6k` gen tok) are offset by anchoring on flawed traces (`orig_fail_done`: `64.8%` vs `73.7%`), while still outperforming `CoT` even on unfaithful transitions (`67.4%` vs `56.5%`, where CoTs are 2× longer). Crucially, append-only `FullPref` degrades even untouched `MiniCPM5-2B-SFT` to `54.7%` (`28.7%` timeouts), directly motivating Stage 2/3 context pruning onto `D_t`.
 
+#### Stage-1 Outcome RL (GRPO & PPO)
+Trained 9 Stage-1 outcome-only RL runs (`expts/grpo/`, `expts/ppo/`; `500` steps, `8k` rollouts, `T=1.0`, `lr=1e-6`, `beta=0.0`, pure `math_verify` rewards `draft_only` / `draft_or_post`) from the three SFT checkpoints, evaluated on the same 500 held-out problems (`T=0.6`, `top_p=0.95`, `seed=42`):
+
+| Model (SFT Init) | PASS @ 8k | PASS @ 16k (`Δ vs SFT`) | PASS \| Finish (16k) | Hit Budget (16k) | Any / Multi Draft (16k) | Faithful Trace / Trans (16k) |
+| :--- | ---: | :---: | ---: | ---: | :---: | :---: |
+| `GRPO-sft500-draft_only` (`SFT-500`) | 55.2% | 60.6% (`+2.6`) | 76.7% | 27.6% | 99.6% / 86.0% | — |
+| `GRPO-sft500-draft_or_post` (`SFT-500`) | 55.8% | 58.2% (`+0.2`) | 77.5% | 30.4% | 99.6% / 84.4% | — |
+| `PPO-sft500-draft_only` (`SFT-500`) | 53.6% | 58.4% (`+0.4`) | 76.2% | 26.2% | 97.8% / 82.6% | — |
+| `PPO-sft500-draft_only-no-mask` (`SFT-500`) | 55.2% | 58.2% (`+0.2`) | 77.7% | 28.6% | 98.6% / 80.4% | — |
+| `PPO-sft500-draft_or_post` (`SFT-500`) | 54.4% | 58.0% (`0.0`) | 78.2% | 29.0% | 97.8% / 81.2% | — |
+| `GRPO-sft1k-draft_only` (`SFT-1k`) | 56.4% | 60.6% (`+3.6`) | 76.6% | 27.0% | 99.8% / 90.8% | — |
+| **`PPO-sft1k-draft_only`** (`SFT-1k`) | **60.8%** | **64.6% (`+7.6`, `p=0.002`)** | **80.4%** | **22.2%** | 99.4% / 88.8% | **76.5% / 87.2%** |
+| `GRPO-nosys-draft_only` (`SFT-no-sysprompt`) | 52.4% | 54.8% (`-3.8`) | 73.2% | 29.6% | 96.6% / 77.8% | — |
+| `PPO-nosys-draft_only` (`SFT-no-sysprompt`) | 53.6% | 58.2% (`-0.4`) | 75.8% | 29.0% | 97.8% / 79.6% | — |
+
+- **No drafting collapse (even under `draft_or_post`):** Multi-draft rates (`77.8–90.8%`), median pre-`v1` CoT (`232–242` tok sys / `324–328` nosys), substantive revisions (`95.1–98.0%`), and hygiene stayed intact across all 9 runs (`math_pass_on_post <= 0.2%`). Caveat: `lr=1e-6` over 500 steps moved policies modestly, so non-collapse may not hold under stronger RL.
+- **Accuracy mostly flat; still far behind base:** Only `PPO-sft1k-draft_only` gained significantly (`+6.0` @ 8k, `+7.6` @ 16k, McNemar `p=0.002`), while still trailing untouched base by `-16.0` pts (`64.6%` vs `80.6%`). The other 8 runs were statistically flat or slightly negative at 16k (`p >= 0.16`). In training logs (`T=1.0`), unmasked GRPO and `PPO-no-mask` (`mask_truncated_completions=False`) drifted down in reward and up in entropy/timeouts, whereas masked PPO trended up cleanly.
+- **Faithfulness preserved on `PPO-sft1k-draft_only`:** Re-auditing with `Qwen/Qwen3.8-27B` (`16k`, cumulative CoT) gives `76.5%` trace / `87.2%` transition / `88.1%` final-draft faithfulness (vs `75.7% / 87.7% / 87.9%` for `SFT-1k`; `Faithful-PASS` rose `+5.0` pts from `46.2%` to `51.2%`), confirming the gain did not come from solve-ahead gaming.
+
 ### Stage 2 — Collapse Superseded Drafts (CoT Untouched)
 - **Behavior:** Same interleaved `<think>` / `<draft>` loop, but once `D_{t+1}` is written, the body of `D_t` in context is replaced with a short stub (e.g., `<draft_t superseded/>`), leaving only the active `response.txt` in full while keeping prior CoT intact.
 - **Goal:** Reduce draft tokens and version interference without triggering reasoning amnesia or oscillation.
