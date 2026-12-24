@@ -80,10 +80,10 @@ Here we model the drafts as states and the intermediate CoTs as actions. This is
 
 ### Stage 1 — Drafter SFT Training
 
-- **Behavior:** We want the drafter to be semantically faithful to the previous state $s_{t-1}$ and action $a_t$. It should not infer attributes of $s_t$ that are not present in $s_{t-1}$ or $a_t$. We will create synthetic data to SFT-train a small drafter to this end.
+- **Behavior:** We want the drafter to be semantically faithful to the previous state $s_{t-1}$ and action $a_{t-1}$. It should not infer attributes of $s_t$ that are not present in $s_{t-1}$ or $a_{t-1}$. We will create synthetic data to SFT-train a small drafter to this end.
 - **Goal:** If the drafter is faithful and reliable, the actions of the model need to be semantically meaningful to drive meaningful changes to the state.
 - **Avoid clean-only SFT:** With training solely on clean, verified teacher traces, the drafter might learn to fix math errors and solve ahead. 
-- **Contrastive preference alignment (DPO/CPO):** Might be an option after SFT;
+- **Contrastive preference alignment (DPO/CPO):** Might be an option after SFT.
 - **Reward hacking:** When training a policy via turn-level PPO against a frozen neural drafter, the drafter acts as a learned world model and is vulnerable to policy exploitation, especially *solve-ahead hacking*, where the policy emits vague hints to offload reasoning onto the drafter.
 
 We will later also look at RL training of the drafter and perhaps jointly training the drafter and the model after drafter pre-training.
