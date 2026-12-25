@@ -18,6 +18,24 @@ from .config import DataConfig
 # Starting at `<file_sync>` (not the preceding `\n`) avoids splitting `>\n` at the end of `</draft>\n`.
 FILE_SYNC_SPAN_RE = re.compile(r"<file_sync>.*?</file_sync>\n", flags=re.S)
 
+# Some chat templates (e.g. Qwen3.5) append an empty `<think>\n\n</think>\n\n` block when
+# `enable_thinking` is unset. Strip it so prompts consistently end right after `assistant\n`
+# and `<think>\n` stays in the trained assistant trace.
+EMPTY_THINK_SUFFIX_RE = re.compile(r"<think>\s*</think>\s*$")
+
+
+def render_generation_prompt(
+    tokenizer: PreTrainedTokenizerBase,
+    messages: list[dict[str, str]],
+) -> str:
+    """Render a chat generation prompt ending right before the assistant turn."""
+    prompt = tokenizer.apply_chat_template(
+        messages,
+        tokenize=False,
+        add_generation_prompt=True,
+    )
+    return EMPTY_THINK_SUFFIX_RE.sub("", prompt)
+
 
 def resolve_eos_text(tokenizer: PreTrainedTokenizerBase) -> str:
     """Return `<|im_end|>` when it is a single special token in the tokenizer, else `eos_token`."""
@@ -118,16 +136,12 @@ def build_masked_example(
     `labels[i] = -100` removes the loss for *predicting* token `i` while still letting
     token `i` appear in the prefix when predicting later trained tokens.
     """
-    # 1. Render the full conversation string once. We leave `enable_thinking` unset so
-    #    `<think>\n` stays inside `target` (trained), while `prompt` ends at `assistant\n`.
+    # 1. Render the full conversation string once. We leave `enable_thinking` unset (and strip
+    #    any empty `<think></think>` suffix) so `<think>\n` stays inside `target` (trained).
     messages = [{"role": "user", "content": trace["question"]}]
     if use_system_prompt:
         messages.insert(0, {"role": "system", "content": trace["system_prompt"]})
-    prompt = tokenizer.apply_chat_template(
-        messages,
-        tokenize=False,
-        add_generation_prompt=True,
-    )
+    prompt = render_generation_prompt(tokenizer, messages)
     target = trace["assistant_trace"] + eos_text
     full_text = prompt + target
 
@@ -156,14 +170,20 @@ def build_masked_example(
     # 4. Assert that every masked span starts and ends on exact BPE token boundaries.
     #    This fails loudly if a tokenizer ever merges a character from `</draft>\n` or
     #    the next `<think>` word into a `<file_sync>` token, preventing accidental masking
-    #    of assistant tokens.
+    #    of assistant tokens. Allow a pure-newline merge at `sp_end` (e.g. Qwen2/Qwen3.5
+    #    merging `</file_sync>\n` with a following blank-line `\n` into `\n\n` or `>\n\n`),
+    #    keeping that straddling newline token masked (`-100`).
     starts = {s for s, _ in offsets}
     ends = {e for _, e in offsets}
     if prompt_end not in starts:
         raise ValueError(f"{trace['sample_id']}: prompt boundary does not align with a token start.")
     for sp_start, sp_end in sync_spans:
-        if sp_start not in starts or sp_end not in ends:
-            raise ValueError(f"{trace['sample_id']}: <file_sync> span ({sp_start}, {sp_end}) splits a token.")
+        if sp_start not in starts:
+            raise ValueError(f"{trace['sample_id']}: <file_sync> span ({sp_start}, {sp_end}) splits a start token.")
+        if sp_end not in ends:
+            straddling = [(ts, te) for ts, te in offsets if ts < sp_end < te]
+            if not straddling or full_text[sp_end : straddling[0][1]].strip("\n") != "":
+                raise ValueError(f"{trace['sample_id']}: <file_sync> span ({sp_start}, {sp_end}) splits a token.")
 
     # 5. Single-pass sweep over tokens and sorted `masked_spans` to build `labels`.
     #    Start with every token trained (`labels = list(input_ids)`), then set `labels[i] = -100`

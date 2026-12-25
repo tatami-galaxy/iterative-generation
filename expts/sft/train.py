@@ -20,12 +20,31 @@ from importlib.metadata import version
 import json
 from pathlib import Path
 
-from transformers import AutoTokenizer, set_seed
+import torch
+from transformers import AutoModelForCausalLM, AutoTokenizer, set_seed
 from transformers.trainer_utils import get_last_checkpoint
 from trl import SFTTrainer
 
 from .config import DataConfig, RunConfig, TrainingConfig, parse_config
 from .data import load_sft_datasets
+
+
+def _load_causal_lm(model_name: str, model_init_kwargs: dict | None, tokenizer: AutoTokenizer, eos_text: str):
+    """Load the text-only CausalLM backbone (dropping unused vision towers) and register `eos_text`."""
+    kwargs = dict(model_init_kwargs or {})
+    if isinstance(kwargs.get("dtype"), str) and kwargs["dtype"] in ("bfloat16", "float16", "float32"):
+        kwargs["dtype"] = getattr(torch, kwargs["dtype"])
+    model = AutoModelForCausalLM.from_pretrained(model_name, **kwargs)
+
+    # Ensure checkpoints stop cleanly on the trained turn-end token (e.g. `<|im_end|>` on Qwen3.5-Base).
+    eos_ids = tokenizer.encode(eos_text, add_special_tokens=False)
+    if len(eos_ids) == 1 and model.generation_config is not None:
+        eos_id = eos_ids[0]
+        cur = model.generation_config.eos_token_id
+        cur_list = [cur] if isinstance(cur, int) else list(cur or [])
+        if eos_id not in cur_list:
+            model.generation_config.eos_token_id = cur_list + [eos_id] if cur_list else eos_id
+    return model
 
 
 def package_versions() -> dict[str, str]:
@@ -107,9 +126,11 @@ def train(run: RunConfig, data_config: DataConfig, args: TrainingConfig) -> None
     if checkpoint:
         validate_resume(checkpoint, config)
 
-    # 3. Initialize TRL SFTTrainer (uses prebuilt `input_ids` and `labels` verbatim).
+    # 3. Load text-only CausalLM and initialize TRL SFTTrainer (uses prebuilt `input_ids` and `labels`).
+    model = _load_causal_lm(run.model_name, args.model_init_kwargs, tokenizer, data_metadata["eos_text"])
+    args.model_init_kwargs = None
     trainer = SFTTrainer(
-        model=run.model_name,
+        model=model,
         args=args,
         processing_class=tokenizer,
         train_dataset=train_dataset,

@@ -16,6 +16,7 @@ from transformers import PreTrainedTokenizerBase
 import torch
 from vllm import SamplingParams
 
+from expts.sft.data import render_generation_prompt
 from utils.trace_utils import (
     draft_is_incomplete,
     has_meta_confusion,
@@ -135,7 +136,7 @@ def _finalize_rollout_meta(
     """Compute per-rollout drafting, revision, and protocol hygiene metadata."""
     trace = st["trace_text"]
     drafts: list[dict[str, Any]] = st["drafts"]
-    post_clean = re.sub(r"<\|im_end\|>|</s>", "", st["post_think_text"]).strip()
+    post_clean = re.sub(r"<\|im_end\|>|</s>|<\|endoftext\|>", "", st["post_think_text"]).strip()
     opened_think = trace.startswith("<think>")
     clean_done = opened_think and st["closed_think"] and post_clean == "<done/>"
 
@@ -197,7 +198,7 @@ def make_stage1_rollout_func(
         # 1. Render each chat prompt once into token IDs (add_special_tokens=False avoids double-BOS).
         states: list[dict[str, Any]] = []
         for msgs in prompts:
-            rendered = tokenizer.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True)
+            rendered = render_generation_prompt(tokenizer, msgs)
             p_ids = tokenizer.encode(rendered, add_special_tokens=False)
             states.append(
                 {

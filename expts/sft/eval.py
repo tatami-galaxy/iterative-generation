@@ -1,39 +1,46 @@
 #!/usr/bin/env python3
-"""Evaluate a Stage-1 SFT checkpoint in a live `<file_sync>` drafting loop using vLLM.
+"""Evaluate a Stage-1 SFT/RL checkpoint (or standard baseline) via vLLM on DeepMath or AIME25/24.
 
 High-level workflow (see `main()`):
-1. Load held-out validation traces from `split_manifest.json` + `data_path`.
+1. Load benchmark problems (`deepmath` held-out split, `aime25`, or `aime24`) and expand `k` rollouts/problem.
 2. Load the checkpoint into an offline vLLM `LLM` engine (`enable_prefix_caching=True`).
-3. Run multi-turn interactive Stage-1 rollouts across all samples simultaneously:
+3. Run multi-turn interactive Stage-1 rollouts (or standard think-then-answer) across all rollouts:
    - Stop on `</draft>` or `</think>` inside `<think>` (`skip_special_tokens=False`).
    - Whenever a sample closes `</draft>`, overwrite `response.txt` in memory, inject
      `<file_sync>response.txt updated (version V, W words).</file_sync>\\n`, and continue.
    - Whenever a sample closes `</think>`, run a final short completion to check for `<done/>`.
 4. Score drafting behavior, `<file_sync>` hallucination, `[TBD]` usage, clean termination,
-   and `math_verify` accuracy on the final synced `response.txt`, writing `eval_summary.json`,
+   and `math_verify` accuracy (`avg@k` and `pass@k`), writing `eval_summary.json`,
    `eval_traces.jsonl`, and `eval_report.md`.
 
-Example:
+Examples:
     CUDA_VISIBLE_DEVICES=0 uv run python -m expts.sft.eval \
-        --model-dir /data/ujan/iterative-generation/runs/sft/MiniCPM5-2B-SFT-run-1/final \
-        --num-samples 50
+        --model-dir /data/ujan/iterative-generation/runs/sft/MiniCPM5-2B-SFT-500/final \
+        --num-samples 500
+    CUDA_VISIBLE_DEVICES=0 uv run python -m expts.sft.eval \
+        --model-dir /data/ujan/iterative-generation/runs/ppo/MiniCPM5-2B-PPO-sft1k-draft_only/final \
+        --benchmark aime25 --num-samples 0 --k 16 --max-total-tokens 16384 --max-model-len 24576 \
+        --temperature 1.0 --top-p 0.95
 """
 
 from __future__ import annotations
 
 import argparse
-from collections import Counter
+from collections import Counter, defaultdict
 from dataclasses import asdict, dataclass
 import json
+import math
 import re
 import time
 from pathlib import Path
 from typing import Any
 
+from datasets import load_dataset
 from transformers import AutoTokenizer
 from vllm import LLM, SamplingParams
 from vllm.inputs import TokensPrompt
 
+from expts.sft.data import render_generation_prompt, resolve_eos_text
 from utils.prompts import REASONER_SYSTEM_PROMPT
 from utils.trace_utils import (
     check_math_match_verify,
@@ -44,17 +51,26 @@ from utils.trace_utils import (
 )
 
 
+# Supported HuggingFace math benchmarks: benchmark name -> (dataset_id, split).
+BENCHMARK_DATASETS: dict[str, tuple[str, str]] = {
+    "aime25": ("math-ai/aime25", "test"),
+    "aime24": ("math-ai/aime24", "test"),
+}
+
+
 @dataclass
 class EvalConfig:
     """Reproducible settings for vLLM-backed Stage-1 live-draft or standard-CoT evaluation."""
 
     model_dir: str
+    benchmark: str = "deepmath"  # "deepmath", "aime25", or "aime24"
     mode: str = "interleaved"  # "interleaved" (Stage-1 <file_sync> loop) or "standard" (plain think-then-answer)
     use_system_prompt: bool | None = None  # None -> infer from run_config.json (fallback True for interleaved)
     data_path: str = ""
     split_manifest: str = ""
     out_dir: str = ""
     num_samples: int = 50
+    k: int = 1  # Rollouts per problem (>1 enables avg@k and pass@k on small benchmarks like AIME25)
     max_model_len: int = 16384
     gpu_memory_utilization: float = 0.85
     max_total_tokens: int = 8192
@@ -68,6 +84,7 @@ class EvalConfig:
 def resolve_paths(cfg: EvalConfig) -> EvalConfig:
     """Infer `data_path`, `split_manifest`, and `out_dir` from `run_config.json` beside `model_dir` or `split_manifest`."""
     model_path = Path(cfg.model_dir)
+    is_local_model = model_path.exists()
     run_dir = model_path.parent
     manifest_dir = Path(cfg.split_manifest).parent if cfg.split_manifest else run_dir
     run_cfg_path = run_dir / "run_config.json"
@@ -80,22 +97,31 @@ def resolve_paths(cfg: EvalConfig) -> EvalConfig:
     elif cfg.use_system_prompt is None:
         cfg.use_system_prompt = bool(run_cfg.get("data", {}).get("use_system_prompt", True))
 
-    if not cfg.data_path:
-        cfg.data_path = run_cfg.get("data", {}).get(
-            "data_path", "/data/ujan/iterative-generation/data/deepmath_20k_v1/sft_filtered.jsonl"
-        )
-    if not cfg.split_manifest:
-        candidate = run_dir / "split_manifest.json"
-        if candidate.is_file():
-            cfg.split_manifest = str(candidate)
+    if cfg.benchmark == "deepmath":
+        if not cfg.data_path:
+            cfg.data_path = run_cfg.get("data", {}).get(
+                "data_path", "/data/ujan/iterative-generation/data/deepmath_20k_v1/sft_filtered.jsonl"
+            )
+        if not cfg.split_manifest:
+            candidate = run_dir / "split_manifest.json"
+            if candidate.is_file():
+                cfg.split_manifest = str(candidate)
+
     if not cfg.out_dir:
         mode_tag = "_standard" if cfg.mode == "standard" else ("" if cfg.use_system_prompt else "_nosys")
-        cfg.out_dir = str(manifest_dir / "eval" / f"{model_path.name}{mode_tag}_val{cfg.num_samples}_s{cfg.seed}")
+        eval_root = (manifest_dir / "eval") if is_local_model else Path("/data/ujan/iterative-generation/outputs/eval")
+        if cfg.benchmark == "deepmath" and cfg.k == 1:
+            cfg.out_dir = str(eval_root / f"{model_path.name}{mode_tag}_val{cfg.num_samples}_s{cfg.seed}")
+        else:
+            k_tag = f"_k{cfg.k}" if cfg.k > 1 else ""
+            cfg.out_dir = str(
+                eval_root / f"{model_path.name}{mode_tag}_{cfg.benchmark}{k_tag}_t{cfg.max_total_tokens}_s{cfg.seed}"
+            )
     return cfg
 
 
 def load_val_samples(data_path: Path, split_manifest: str, num_samples: int) -> list[dict[str, Any]]:
-    """Load the first `num_samples` held-out validation traces from `split_manifest.json`."""
+    """Load the first `num_samples` held-out DeepMath validation traces from `split_manifest.json`."""
     if not split_manifest or not Path(split_manifest).is_file():
         raise FileNotFoundError(f"split_manifest.json not found: {split_manifest!r}")
     manifest = json.loads(Path(split_manifest).read_text(encoding="utf-8"))
@@ -115,9 +141,69 @@ def load_val_samples(data_path: Path, split_manifest: str, num_samples: int) -> 
     return [by_id[sid] for sid in val_ids if sid in by_id]
 
 
+def load_hf_benchmark_samples(benchmark: str, num_samples: int) -> list[dict[str, Any]]:
+    """Load a HuggingFace math benchmark (e.g. AIME25/AIME24) into the common eval sample schema."""
+    repo, split = BENCHMARK_DATASETS[benchmark]
+    ds = load_dataset(repo, split=split)
+    limit = len(ds) if num_samples <= 0 else min(num_samples, len(ds))
+    samples: list[dict[str, Any]] = []
+    for idx in range(limit):
+        row = ds[idx]
+        raw_id = row.get("id", idx)
+        question = str(row.get("problem") or row.get("question") or "").strip()
+        answer = str(row["answer"]).strip()
+        samples.append(
+            {
+                "sample_id": f"{benchmark}_{raw_id}",
+                "question": question,
+                "metadata": {
+                    "difficulty": None,
+                    "final_answer": answer,
+                },
+                "num_drafts": None,
+                "initial_cot_tokens": None,
+                "total_cot_tokens": None,
+                "drafts": [],
+            }
+        )
+    return samples
+
+
+def load_samples(cfg: EvalConfig) -> list[dict[str, Any]]:
+    """Dispatch sample loading based on `cfg.benchmark`."""
+    if cfg.benchmark == "deepmath":
+        return load_val_samples(Path(cfg.data_path), cfg.split_manifest, cfg.num_samples)
+    if cfg.benchmark in BENCHMARK_DATASETS:
+        return load_hf_benchmark_samples(cfg.benchmark, cfg.num_samples)
+    raise ValueError(f"Unsupported benchmark: {cfg.benchmark!r}")
+
+
+def expand_rollouts(samples: list[dict[str, Any]], k: int) -> list[tuple[int, int, dict[str, Any]]]:
+    """Expand each problem into `k` `(sample_idx, rollout_idx, sample)` rollout items."""
+    return [(s_idx, r_idx, sample) for s_idx, sample in enumerate(samples) for r_idx in range(k)]
+
+
+def rollout_seed(base_seed: int, sample_idx: int, rollout_idx: int, k: int, turn: int = 0) -> int:
+    """Compute a deterministic per-rollout, per-turn seed (preserves exact `k=1` DeepMath seeds)."""
+    if k == 1:
+        return base_seed + sample_idx * 100 + turn
+    return base_seed + sample_idx * 10000 + rollout_idx * 100 + turn
+
+
 def encode_prompt(tokenizer: AutoTokenizer, text: str) -> TokensPrompt:
     """Encode a rendered prompt with `add_special_tokens=False` to avoid double-BOS in vLLM."""
     return TokensPrompt(prompt_token_ids=tokenizer.encode(text, add_special_tokens=False))
+
+
+def resolve_stop_token_ids(tokenizer: AutoTokenizer) -> list[int] | None:
+    """Include single-token turn-end EOS (e.g. `<|im_end|>`) so models without it in `eos_token_id` stop cleanly."""
+    eos_ids = tokenizer.encode(resolve_eos_text(tokenizer), add_special_tokens=False)
+    return eos_ids if len(eos_ids) == 1 else None
+
+
+def strip_eos_tokens(text: str) -> str:
+    """Remove trailing/embedded chat EOS special tokens from post-`</think>` output."""
+    return re.sub(r"<\|im_end\|>|</s>|<\|endoftext\|>", "", text).strip()
 
 
 def run_standard_rollouts(
@@ -128,30 +214,32 @@ def run_standard_rollouts(
 ) -> list[dict[str, Any]]:
     """Run standard think-then-answer baseline rollouts (no drafting prompt or `<file_sync>` loop)."""
     t0 = time.time()
+    expanded = expand_rollouts(samples, cfg.k)
+    stop_token_ids = resolve_stop_token_ids(tokenizer)
     prompts: list[TokensPrompt] = []
     params: list[SamplingParams] = []
-    for idx, s in enumerate(samples):
-        prompt = tokenizer.apply_chat_template(
-            [{"role": "user", "content": s["question"]}],
-            tokenize=False,
-            add_generation_prompt=True,
-        )
+    for s_idx, r_idx, s in expanded:
+        prompt = render_generation_prompt(tokenizer, [{"role": "user", "content": s["question"]}])
         prompts.append(encode_prompt(tokenizer, prompt))
         params.append(
             SamplingParams(
                 temperature=cfg.temperature,
                 top_p=cfg.top_p,
                 max_tokens=cfg.max_total_tokens,
+                stop_token_ids=stop_token_ids,
                 skip_special_tokens=False,
-                seed=cfg.seed + idx * 100,
+                seed=rollout_seed(cfg.seed, s_idx, r_idx, cfg.k),
             )
         )
 
     outputs = llm.generate(prompts, params, use_tqdm=False)
-    print(f"  standard baseline: generated {len(samples)} samples ({time.time() - t0:.1f}s)", flush=True)
+    print(
+        f"  standard baseline: generated {len(expanded)} rollouts ({len(samples)} problems x k={cfg.k}, {time.time() - t0:.1f}s)",
+        flush=True,
+    )
 
     records: list[dict[str, Any]] = []
-    for s, req_out in zip(samples, outputs, strict=True):
+    for (_, r_idx, s), req_out in zip(expanded, outputs, strict=True):
         comp = req_out.outputs[0]
         trace = comp.text
         gt = s["metadata"]["final_answer"]
@@ -162,19 +250,20 @@ def run_standard_rollouts(
         if closed_think:
             think_part, _, post_raw = trace.partition("</think>")
             think_only = think_part.removeprefix("<think>\n").removeprefix("<think>").strip()
-            post_clean = re.sub(r"<\|im_end\|>|</s>", "", post_raw).strip()
+            post_clean = strip_eos_tokens(post_raw)
         elif opened_think:
             think_only = trace.removeprefix("<think>\n").removeprefix("<think>").strip()
             post_clean = ""
         else:
             think_only = ""
-            post_clean = re.sub(r"<\|im_end\|>|</s>", "", trace).strip()
+            post_clean = strip_eos_tokens(trace)
 
         total_cot_tokens = len(tokenizer.encode(think_only, add_special_tokens=False)) if think_only else 0
         finished = (not hit_budget) and bool(post_clean)
         records.append(
             {
                 "sample_id": s["sample_id"],
+                "rollout_idx": r_idx,
                 "difficulty": s["metadata"]["difficulty"],
                 "ground_truth": gt,
                 "question": s["question"],
@@ -215,19 +304,17 @@ def run_vllm_rollouts(
     cfg: EvalConfig,
 ) -> list[dict[str, Any]]:
     """Run live Stage-1 `<file_sync>` rollouts across all samples via vLLM continuous batching."""
+    stop_token_ids = resolve_stop_token_ids(tokenizer)
     states: list[dict[str, Any]] = []
-    for idx, s in enumerate(samples):
+    for s_idx, r_idx, s in expand_rollouts(samples, cfg.k):
         messages = [{"role": "user", "content": s["question"]}]
         if cfg.use_system_prompt:
             messages.insert(0, {"role": "system", "content": REASONER_SYSTEM_PROMPT})
-        base_prompt = tokenizer.apply_chat_template(
-            messages,
-            tokenize=False,
-            add_generation_prompt=True,
-        )
+        base_prompt = render_generation_prompt(tokenizer, messages)
         states.append(
             {
-                "idx": idx,
+                "idx": s_idx,
+                "rollout_idx": r_idx,
                 "sample": s,
                 "base_prompt": base_prompt,
                 "assistant_trace": "",
@@ -267,9 +354,10 @@ def run_vllm_rollouts(
                     top_p=cfg.top_p,
                     max_tokens=rem,
                     stop=["</draft>", "</think>"],
+                    stop_token_ids=stop_token_ids,
                     include_stop_str_in_output=True,
                     skip_special_tokens=False,
-                    seed=cfg.seed + st["idx"] * 100 + turn,
+                    seed=rollout_seed(cfg.seed, st["idx"], st["rollout_idx"], cfg.k, turn),
                 )
             )
         if not runnable:
@@ -368,8 +456,9 @@ def run_vllm_rollouts(
                 temperature=cfg.temperature,
                 top_p=cfg.top_p,
                 max_tokens=256,
+                stop_token_ids=stop_token_ids,
                 skip_special_tokens=False,
-                seed=cfg.seed + st["idx"] * 100 + 99,
+                seed=rollout_seed(cfg.seed, st["idx"], st["rollout_idx"], cfg.k, 99),
             )
             for st in post_queue
         ]
@@ -391,7 +480,7 @@ def run_vllm_rollouts(
         trace = st["assistant_trace"]
         drafts = st["drafts"]
         final_draft = drafts[-1]["content"] if drafts else ""
-        post_clean = re.sub(r"<\|im_end\|>|</s>", "", st["post_think_text"]).strip()
+        post_clean = strip_eos_tokens(st["post_think_text"])
         opened_think = trace.startswith("<think>")
         clean_done = opened_think and st["closed_think"] and post_clean == "<done/>"
 
@@ -405,6 +494,7 @@ def run_vllm_rollouts(
         records.append(
             {
                 "sample_id": s["sample_id"],
+                "rollout_idx": st["rollout_idx"],
                 "difficulty": s["metadata"]["difficulty"],
                 "ground_truth": gt,
                 "question": s["question"],
@@ -439,16 +529,19 @@ def run_vllm_rollouts(
 
 
 def summarize_results(records: list[dict[str, Any]], cfg: EvalConfig, wall_sec: float) -> dict[str, Any]:
-    """Compute aggregate drafting behavior, protocol hygiene, and math accuracy metrics."""
+    """Compute aggregate drafting behavior, protocol hygiene, and math accuracy (`avg@k` / `pass@k`) metrics."""
     n = len(records)
     pct = lambda k, d=n: round(k / max(1, d) * 100, 2)
+    is_std = cfg.mode == "standard"
+    math_key = "math_on_post" if is_std else "math_on_draft"
 
     multi = [r for r in records if r["num_drafts"] >= 2]
     init_cots = sorted(r["init_cot_tokens"] for r in records if r["init_cot_tokens"] is not None)
     tot_cots = sorted(r["total_cot_tokens"] for r in records)
     tot_gens = sorted(r["total_gen_tokens"] for r in records)
-    t_init = sorted(r["teacher_init_cot"] for r in records)
-    t_tot = sorted(r["teacher_total_cot"] for r in records)
+    t_drafts = [r["teacher_num_drafts"] for r in records if r["teacher_num_drafts"] is not None]
+    t_init = sorted(r["teacher_init_cot"] for r in records if r["teacher_init_cot"] is not None)
+    t_tot = sorted(r["teacher_total_cot"] for r in records if r["teacher_total_cot"] is not None)
 
     def quantiles(vals: list[int]) -> dict[str, float]:
         if not vals:
@@ -462,8 +555,28 @@ def summarize_results(records: list[dict[str, Any]], cfg: EvalConfig, wall_sec: 
             "p90": vals[int(m * 0.9)],
         }
 
+    # Group rollouts by unique problem to compute pass@k and across-problem standard error.
+    by_problem: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for r in records:
+        by_problem[r["sample_id"]].append(r)
+    n_problems = len(by_problem)
+    pass_at_k = sum(any(r[math_key] for r in rs) for rs in by_problem.values())
+    prob_rates = [sum(bool(r[math_key]) for r in rs) / len(rs) for rs in by_problem.values()]
+    avg_rate = sum(prob_rates) / max(1, n_problems)
+    prob_se_pct = (
+        round(
+            math.sqrt(sum((p - avg_rate) ** 2 for p in prob_rates) / (n_problems * (n_problems - 1))) * 100,
+            2,
+        )
+        if n_problems > 1
+        else 0.0
+    )
+
     return {
         "config": asdict(cfg),
+        "benchmark": cfg.benchmark,
+        "n_unique_problems": n_problems,
+        "k": cfg.k,
         "n_samples": n,
         "wall_sec": round(wall_sec, 1),
         "opened_think_pct": pct(sum(r["opened_think"] for r in records)),
@@ -471,7 +584,7 @@ def summarize_results(records: list[dict[str, Any]], cfg: EvalConfig, wall_sec: 
         "any_draft_pct": pct(sum(r["num_drafts"] >= 1 for r in records)),
         "multi_draft_pct": pct(len(multi)),
         "mean_num_drafts": round(sum(r["num_drafts"] for r in records) / max(1, n), 2),
-        "teacher_mean_num_drafts": round(sum(r["teacher_num_drafts"] for r in records) / max(1, n), 2),
+        "teacher_mean_num_drafts": round(sum(t_drafts) / len(t_drafts), 2) if t_drafts else None,
         "num_drafts_dist": dict(sorted(Counter(r["num_drafts"] for r in records).items())),
         "interm_tbd_pct_of_multi": pct(sum(r["any_interm_tbd"] for r in multi), len(multi)),
         "final_has_tbd_pct": pct(sum(r["final_has_tbd"] for r in records)),
@@ -484,9 +597,13 @@ def summarize_results(records: list[dict[str, Any]], cfg: EvalConfig, wall_sec: 
         "math_pass_on_draft_pct": pct(sum(r["math_on_draft"] for r in records)),
         "math_pass_on_post": sum(r["math_on_post"] for r in records),
         "math_pass_on_post_pct": pct(sum(r["math_on_post"] for r in records)),
+        "avg_at_k_pct": pct(sum(r[math_key] for r in records)),
+        "avg_at_k_se_pct": prob_se_pct,
+        "pass_at_k": pass_at_k,
+        "pass_at_k_pct": pct(pass_at_k, n_problems),
         "math_pass_among_multi_draft_pct": pct(sum(r["math_on_draft"] for r in multi), len(multi)),
         "math_pass_among_clean_done_pct": pct(
-            sum((r["math_on_post"] if cfg.mode == "standard" else r["math_on_draft"]) for r in records if r["clean_done"]),
+            sum(r[math_key] for r in records if r["clean_done"]),
             sum(r["clean_done"] for r in records),
         ),
         "student_init_cot_tokens": quantiles(init_cots),
@@ -505,29 +622,35 @@ def render_report(summary: dict[str, Any], records: list[dict[str, Any]], md_lim
     math_cnt = summary["math_pass_on_post"] if is_std else summary["math_pass_on_draft"]
     math_pct = summary["math_pass_on_post_pct"] if is_std else summary["math_pass_on_draft_pct"]
     model_path = Path(cfg["model_dir"])
+    k = int(summary.get("k", 1))
+    n_probs = int(summary.get("n_unique_problems", summary["n_samples"]))
+    t_mean_str = f" vs teacher={summary['teacher_mean_num_drafts']}" if summary["teacher_mean_num_drafts"] is not None else ""
+    k_str = f", pass@{k}={summary['pass_at_k']}/{n_probs} ({summary['pass_at_k_pct']}%)" if k > 1 else ""
     lines = [
-        f"# Evaluation (`{model_path.parent.name}/{model_path.name}`, mode=`{cfg.get('mode', 'interleaved')}`, system_prompt=`{cfg.get('use_system_prompt', True)}`)",
+        f"# Evaluation (`{model_path.parent.name}/{model_path.name}`, benchmark=`{cfg.get('benchmark', 'deepmath')}`, mode=`{cfg.get('mode', 'interleaved')}`, system_prompt=`{cfg.get('use_system_prompt', True)}`)",
         "",
-        f"- **Held-out val samples:** {summary['n_samples']} (wall={summary['wall_sec']}s)",
-        f"- **Opened `<think>`:** {summary['opened_think_pct']}% | **Closed `</think>`:** {summary['closed_think_pct']}% | **Any `<draft>`:** {summary['any_draft_pct']}% | **Multi-draft (`>=2`):** **{summary['multi_draft_pct']}%** (mean={summary['mean_num_drafts']} vs teacher={summary['teacher_mean_num_drafts']})",
+        f"- **Samples:** {n_probs} problems x k={k} = {summary['n_samples']} rollouts (wall={summary['wall_sec']}s)",
+        f"- **Opened `<think>`:** {summary['opened_think_pct']}% | **Closed `</think>`:** {summary['closed_think_pct']}% | **Any `<draft>`:** {summary['any_draft_pct']}% | **Multi-draft (`>=2`):** **{summary['multi_draft_pct']}%** (mean={summary['mean_num_drafts']}{t_mean_str})",
         f"- **Draft count dist:** `{summary['num_drafts_dist']}`",
         f"- **Init CoT before draft v1 (tok):** student={summary['student_init_cot_tokens']} vs teacher={summary['teacher_init_cot_tokens']}",
         f"- **Total CoT (tok):** student={summary['student_total_cot_tokens']} vs teacher={summary['teacher_total_cot_tokens']}",
         f"- **Total generated (tok):** student={summary['student_total_gen_tokens']}",
         f"- **Protocol hygiene:** interm `[TBD]` (of multi)={summary['interm_tbd_pct_of_multi']}% | final `[TBD]`={summary['final_has_tbd_pct']}% | clean drafts={summary['clean_drafts_pct']}% | hallucinated `<file_sync>`={summary['hallucinated_file_sync_pct']}% | clean finish={summary['clean_done_pct']}% | hit budget={summary['hit_budget_pct']}%",
-        f"- **Math (`math_verify`):** **{math_cnt}/{summary['n_samples']} ({math_pct}%)** *(among finished: {summary['math_pass_among_clean_done_pct']}%)*",
+        f"- **Math (`math_verify`):** **avg@{k}={math_cnt}/{summary['n_samples']} ({math_pct}%)**{k_str} *(among finished: {summary['math_pass_among_clean_done_pct']}%)*",
         "",
-        "## Per-Sample Summary",
+        "## Per-Rollout Summary",
         "",
-        "| Sample ID | Diff | Teacher Drafts | Student Init/Tot CoT | Student Drafts (words) | Mid `[TBD]` | Fin `[TBD]` | Leak | H-Sync | Done? | Math |",
-        "| :--- | :---: | :---: | :---: | :--- | :---: | :---: | :---: | :---: | :---: | :---: |",
+        "| Sample ID | R | Diff | Teacher Drafts | Student Init/Tot CoT | Student Drafts (words) | Mid `[TBD]` | Fin `[TBD]` | Leak | H-Sync | Done? | Math |",
+        "| :--- | ---: | :---: | :---: | :---: | :--- | :---: | :---: | :---: | :---: | :---: | :---: |",
     ]
     for r in records:
         sw = "→".join(f"{w}w" for w in r["draft_word_traj"]) if r["draft_word_traj"] else "none"
         init_s = str(r["init_cot_tokens"]) if r["init_cot_tokens"] is not None else "-"
+        diff_s = str(r["difficulty"]) if r["difficulty"] is not None else "-"
+        td_s = str(r["teacher_num_drafts"]) if r["teacher_num_drafts"] is not None else "-"
         done_s = "Yes" if r["clean_done"] else ("BUDG" if r["hit_budget"] else "No")
         lines.append(
-            f"| `{r['sample_id']}` | {r['difficulty']} | {r['teacher_num_drafts']} | "
+            f"| `{r['sample_id']}` | {r.get('rollout_idx', 0)} | {diff_s} | {td_s} | "
             f"{init_s} / {r['total_cot_tokens']} | {r['num_drafts']} ({sw}) | "
             f"{'Yes' if r['any_interm_tbd'] else 'No'} | {'YES' if r['final_has_tbd'] else 'No'} | "
             f"{'LEAK' if r['any_scratchpad_leak'] else 'No'} | {r['hallucinated_file_sync']} | {done_s} | "
@@ -540,7 +663,7 @@ def render_report(summary: dict[str, Any], records: list[dict[str, Any]], md_lim
                 "",
                 "---",
                 "",
-                f"## `{r['sample_id']}` *(diff={r['difficulty']}, gt=`{r['ground_truth']}`, drafts={r['num_drafts']}, done={r['clean_done']}, math={r[math_key]})*",
+                f"## `{r['sample_id']}` r{r.get('rollout_idx', 0)} *(diff={r['difficulty']}, gt=`{r['ground_truth']}`, drafts={r['num_drafts']}, done={r['clean_done']}, math={r[math_key]})*",
                 "",
                 f"**Question:** {r['question']}",
                 "",
@@ -554,8 +677,14 @@ def render_report(summary: dict[str, Any], records: list[dict[str, Any]], md_lim
 
 def parse_args() -> EvalConfig:
     """Parse CLI arguments into an `EvalConfig`."""
-    parser = argparse.ArgumentParser(description="Evaluate Stage-1 SFT or standard-CoT baseline via vLLM.")
+    parser = argparse.ArgumentParser(description="Evaluate Stage-1 SFT/RL or standard-CoT baseline via vLLM.")
     parser.add_argument("--model-dir", required=True, help="Path to checkpoint/final dir or HuggingFace model ID.")
+    parser.add_argument(
+        "--benchmark",
+        choices=("deepmath", *BENCHMARK_DATASETS.keys()),
+        default="deepmath",
+        help="Evaluation benchmark (`deepmath` held-out val split, `aime25`, or `aime24`).",
+    )
     parser.add_argument("--mode", choices=("interleaved", "standard"), default="interleaved")
     parser.add_argument(
         "--use-system-prompt",
@@ -565,10 +694,11 @@ def parse_args() -> EvalConfig:
         default=None,
         help="Include REASONER_SYSTEM_PROMPT in interleaved mode (defaults to run_config.json or True).",
     )
-    parser.add_argument("--data-path", default="", help="Optional traces JSONL (defaults to run_config.json).")
-    parser.add_argument("--split-manifest", default="", help="Optional split_manifest.json (defaults to run dir).")
+    parser.add_argument("--data-path", default="", help="Optional DeepMath traces JSONL (defaults to run_config.json).")
+    parser.add_argument("--split-manifest", default="", help="Optional DeepMath split_manifest.json (defaults to run dir).")
     parser.add_argument("--out-dir", default="", help="Output directory for eval artifacts.")
-    parser.add_argument("--num-samples", type=int, default=50, help="Number of val samples (0 = all val).")
+    parser.add_argument("--num-samples", type=int, default=50, help="Number of problems to evaluate (0 = all).")
+    parser.add_argument("--k", type=int, default=1, help="Rollouts per problem (for avg@k and pass@k).")
     parser.add_argument("--max-model-len", type=int, default=16384)
     parser.add_argument("--gpu-memory-utilization", type=float, default=0.85)
     parser.add_argument("--max-total-tokens", type=int, default=8192)
@@ -578,19 +708,22 @@ def parse_args() -> EvalConfig:
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--md-limit", type=int, default=15)
     ns = parser.parse_args()
+    if ns.k < 1:
+        parser.error("--k must be >= 1.")
     return resolve_paths(EvalConfig(**vars(ns)))
 
 
 def main() -> None:
-    """Load held-out val samples and vLLM engine, run rollouts, and save summary + report."""
+    """Load benchmark samples and vLLM engine, run rollouts, and save summary + report."""
     cfg = parse_args()
     out_dir = Path(cfg.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    samples = load_val_samples(Path(cfg.data_path), cfg.split_manifest, cfg.num_samples)
+    samples = load_samples(cfg)
+    src_desc = cfg.split_manifest if cfg.benchmark == "deepmath" else BENCHMARK_DATASETS[cfg.benchmark][0]
     print(
-        f"Loaded {len(samples)} held-out val samples from {cfg.split_manifest} "
-        f"(mode={cfg.mode}, use_system_prompt={cfg.use_system_prompt})",
+        f"Loaded {len(samples)} {cfg.benchmark} problems x k={cfg.k} ({len(samples) * cfg.k} rollouts) "
+        f"from {src_desc} (mode={cfg.mode}, use_system_prompt={cfg.use_system_prompt})",
         flush=True,
     )
 
