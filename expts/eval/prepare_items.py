@@ -13,7 +13,7 @@ High-level workflow (see `main()`):
 4. Save `items.jsonl`, `dropped_items.jsonl`, and `prep_summary.json`.
 
 Example:
-    uv run python -m expts.continuation_eval.prepare_items \
+    uv run python -m expts.eval.prepare_items \
         --eval-dir /data/ujan/iterative-generation/runs/sft/MiniCPM5-2B-SFT-no-sysprompt/eval/final_nosys_val500_t16384_s42 \
         --out-dir /data/ujan/iterative-generation/outputs/continuation_eval/sft_nosys_val500
 """

@@ -11,7 +11,7 @@ High-level workflow (see `main()`):
 5. Write an aggregate `eval_summary.json` across all completed records.
 
 Example:
-    CUDA_VISIBLE_DEVICES=2 uv run python -m expts.continuation_eval.run_eval \
+    CUDA_VISIBLE_DEVICES=2 uv run python -m expts.eval.run_eval \
         --items /data/ujan/iterative-generation/outputs/continuation_eval/sft_nosys_val500/items.jsonl \
         --model openbmb/MiniCPM5-2B-SFT \
         --out-dir /data/ujan/iterative-generation/outputs/continuation_eval/sft_nosys_val500/runs/minicpm5_2b_sft \

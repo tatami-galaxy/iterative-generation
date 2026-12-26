@@ -126,6 +126,7 @@ class PPOTrainer(GRPOTrainer):
             self.value_model.enable_input_require_grads()
         self.value_model.config.use_cache = False
         self._raw_rewards: torch.Tensor | None = None
+        self._update_has_actions = False
 
     def create_optimizer(self) -> torch.optim.Optimizer:
         if self.optimizer is None:
@@ -147,6 +148,9 @@ class PPOTrainer(GRPOTrainer):
             error_if_nonfinite=True,
         )
         self._metrics["train"]["ppo/critic_grad_norm"].append(norm.item())
+        # PPO requires clipping, so this hook runs once per accumulated optimizer step.
+        self._metrics["train"]["ppo/empty_update_rate"].append(float(not self._update_has_actions))
+        self._update_has_actions = False
         return policy_norm
 
     def _maybe_log_save_evaluate(self, *args: Any, **kwargs: Any) -> Any:
@@ -270,12 +274,14 @@ class PPOTrainer(GRPOTrainer):
         mode = "train" if self.model.training else "eval"
         mask = _action_mask(inputs)
         if not mask.any():
-            # Fully masked microbatch (e.g. truncated completion) has exact zero actor and critic loss.
             self._metrics[mode]["ppo/value_loss"].append(0.0)
             self._metrics[mode]["ppo/value_clip_fraction"].append(0.0)
             self._metrics[mode]["ppo/critic_warmup"].append(float(self.in_critic_warmup))
-            return next(model.parameters()).sum() * 0.0 + next(self.value_model.parameters()).sum() * 0.0
+            # Allow backward without touching accumulated gradients. AdamW skips parameters with grad=None.
+            return mask.new_zeros((), requires_grad=self.model.training)
 
+        if self.model.training:
+            self._update_has_actions = True
         inputs = _trim_padding(inputs)
         mask = _action_mask(inputs)
 

@@ -54,7 +54,7 @@ Tested whether a 2B model parses its current reasoning state more accurately fro
 - **SFT long-context degradation:** `SFT-500` reads short drafts (`83.7%`) and `<500w` `std_cot` (`80.0–87.7%`) slightly better than untouched base with `<1%` `<draft>` leakage, but degrades steeply on `>=500w` `std_cot` (`60.4%` → `40.0%` → `17.5%`), frequently ignoring everything past the opening ~150 words. `sft_draft` vs. `std_cot` is the clean comparison.
 
 #### Draft vs. Raw CoT Continuation Utility
-Tested whether untouched `MiniCPM5-2B-SFT` solves held-out problems more accurately when continuing (`expts/continuation_eval/`, user-prompt handoff, `k=4`, `16k` new tok, `T=0.6`, `top_p=0.95`) from a faithful intermediate draft (`D_v`) vs. its preceding cumulative raw CoT (`C_{<=v}`), full interleaved prefix (`v2+`), or from scratch (`NoPrefix`), excluding final drafts and post-`v1` draft-ref transitions:
+Tested whether untouched `MiniCPM5-2B-SFT` solves held-out problems more accurately when continuing (`expts/eval/`, user-prompt handoff, `k=4`, `16k` new tok, `T=0.6`, `top_p=0.95`) from a faithful intermediate draft (`D_v`) vs. its preceding cumulative raw CoT (`C_{<=v}`), full interleaved prefix (`v2+`), or from scratch (`NoPrefix`), excluding final drafts and post-`v1` draft-ref transitions:
 
 | Trace Source (Faithful Pairs) | `Draft` | `CoT` (`Δ D−C`) | `FullPref` (`v2+`) | `NoPref` | `v4+` (`D / C / NP`) | HitBudg (`D / C`) |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |

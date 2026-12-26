@@ -14,7 +14,7 @@ High-level workflow (see `main()`):
 4. Write `analysis_summary.json` and `analysis_report.md` (with sampled qualitative win/loss examples).
 
 Example:
-    uv run python -m expts.continuation_eval.analyze \
+    uv run python -m expts.eval.analyze \
         --items /data/ujan/iterative-generation/outputs/continuation_eval/sft_nosys_val500/items.jsonl \
         --run MiniCPM5-2B-SFT=/data/ujan/iterative-generation/outputs/continuation_eval/sft_nosys_val500/runs/minicpm5_2b_sft \
         --out-dir /data/ujan/iterative-generation/outputs/continuation_eval/sft_nosys_val500/analysis
