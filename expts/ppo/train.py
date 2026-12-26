@@ -64,7 +64,7 @@ def package_versions() -> dict[str, str]:
 def validate_resume(checkpoint: str, config: dict) -> None:
     """Verify data identity and core PPO hyperparameters match before resuming."""
     previous = json.loads((Path(checkpoint).parent / "run_config.json").read_text(encoding="utf-8"))
-    for key in ("method", "model_name", "data", "rollout"):
+    for key in ("method", "optimizer_impl", "model_name", "data", "rollout"):
         if previous.get(key) != config[key]:
             raise ValueError(f"Cannot resume with changed {key}.")
     for name, old_ver in previous["versions"].items():
@@ -143,6 +143,7 @@ def train(
     config = {
         **asdict(run),
         "method": "ppo",
+        "optimizer_impl": "kahan_adamw",
         "data": data_metadata,
         "rollout": asdict(rollout_config),
         "training": args.to_dict(),

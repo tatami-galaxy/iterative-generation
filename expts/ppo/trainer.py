@@ -16,6 +16,8 @@ import torch
 from trl import GRPOTrainer
 from trl.trainer.utils import disable_dropout_in_model
 
+from utils.optim import build_kahan_adamw, build_param_groups
+
 
 VALUE_MODEL_FILE = "value_model.pt"
 
@@ -127,14 +129,14 @@ class PPOTrainer(GRPOTrainer):
 
     def create_optimizer(self) -> torch.optim.Optimizer:
         if self.optimizer is None:
-            super().create_optimizer()
-            self.optimizer.add_param_group(
-                {
-                    "params": [p for p in self.value_model.parameters() if p.requires_grad],
-                    "lr": self.args.critic_learning_rate,
-                    "weight_decay": self.args.weight_decay,
-                }
-            )
+            self.optimizer = build_kahan_adamw(self, self.model)
+            for group in build_param_groups(
+                self,
+                self.value_model,
+                lr=self.args.critic_learning_rate,
+                weight_decay=self.args.weight_decay,
+            ):
+                self.optimizer.add_param_group(group)
         return self.optimizer
 
     def _clip_grad_norm(self, model: torch.nn.Module) -> torch.Tensor:

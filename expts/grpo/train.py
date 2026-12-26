@@ -59,6 +59,16 @@ from .config import DataConfig, RolloutConfig, RunConfig, TrainingConfig, parse_
 from .data import load_rl_datasets
 from .rewards import make_outcome_reward_func
 from .rollout import make_stage1_rollout_func
+from utils.optim import build_kahan_adamw
+
+
+class KahanGRPOTrainer(GRPOTrainer):
+    """`GRPOTrainer` using `KahanAdamW` so `lr=1e-6` updates do not underflow in `bfloat16`."""
+
+    def create_optimizer(self):
+        if self.optimizer is None:
+            self.optimizer = build_kahan_adamw(self, self.model)
+        return self.optimizer
 
 
 def package_versions() -> dict[str, str]:
@@ -96,6 +106,7 @@ def train(
     config = {
         **asdict(run),
         "method": "grpo",
+        "optimizer_impl": "kahan_adamw",
         "data": data_metadata,
         "rollout": asdict(rollout_config),
         "training": args.to_dict(),
@@ -125,7 +136,7 @@ def train(
 
     # Silence TRL's experimental rollout_func warning once we intentionally rely on it.
     os.environ.setdefault("TRL_EXPERIMENTAL_SILENCE", "1")
-    trainer = GRPOTrainer(
+    trainer = KahanGRPOTrainer(
         model=run.model_name,
         reward_funcs=reward_func,
         args=args,

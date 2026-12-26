@@ -27,6 +27,16 @@ from trl import SFTTrainer
 
 from .config import DataConfig, RunConfig, TrainingConfig, parse_config
 from .data import load_sft_datasets
+from utils.optim import build_kahan_adamw
+
+
+class KahanSFTTrainer(SFTTrainer):
+    """`SFTTrainer` using `KahanAdamW` so BF16 weights accumulate small updates cleanly."""
+
+    def create_optimizer(self):
+        if self.optimizer is None:
+            self.optimizer = build_kahan_adamw(self, self.model)
+        return self.optimizer
 
 
 def _load_causal_lm(model_name: str, model_init_kwargs: dict | None, tokenizer: AutoTokenizer, eos_text: str):
@@ -56,7 +66,7 @@ def package_versions() -> dict[str, str]:
 def validate_resume(checkpoint: str, config: dict) -> None:
     """Verify data identity and core training hyperparameters match before resuming."""
     previous = json.loads((Path(checkpoint).parent / "run_config.json").read_text(encoding="utf-8"))
-    for key in ("method", "model_name", "data"):
+    for key in ("method", "optimizer_impl", "model_name", "data"):
         if previous.get(key) != config[key]:
             raise ValueError(f"Cannot resume with changed {key}.")
     for name, old_ver in previous["versions"].items():
@@ -119,6 +129,7 @@ def train(run: RunConfig, data_config: DataConfig, args: TrainingConfig) -> None
     config = {
         **asdict(run),
         "method": "sft",
+        "optimizer_impl": "kahan_adamw",
         "data": data_metadata,
         "training": args.to_dict(),
         "versions": package_versions(),
@@ -129,7 +140,7 @@ def train(run: RunConfig, data_config: DataConfig, args: TrainingConfig) -> None
     # 3. Load text-only CausalLM and initialize TRL SFTTrainer (uses prebuilt `input_ids` and `labels`).
     model = _load_causal_lm(run.model_name, args.model_init_kwargs, tokenizer, data_metadata["eos_text"])
     args.model_init_kwargs = None
-    trainer = SFTTrainer(
+    trainer = KahanSFTTrainer(
         model=model,
         args=args,
         processing_class=tokenizer,

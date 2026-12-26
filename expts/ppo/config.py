@@ -45,8 +45,9 @@ class PPOConfig(GRPOConfig):
     use_vllm: bool = True
     vllm_mode: str = "colocate"
     vllm_enable_sleep_mode: bool = True
-    # Actor + Critic + AdamW keep ~36 GiB resident; 0.45 (~42 GiB) leaves safe headroom during rollout.
-    vllm_gpu_memory_utilization: float = 0.45
+    # Actor + Critic + KahanAdamW (FP32 moments + BF16 comp) keep ~53 GiB resident on 2.5B models;
+    # 0.35 (~33 GiB) leaves safe headroom during vLLM rollout wake-up on a 95 GiB H100.
+    vllm_gpu_memory_utilization: float = 0.35
     vllm_max_model_length: int | None = 10240
     vllm_importance_sampling_correction: bool = False
     logging_steps: float = 10
