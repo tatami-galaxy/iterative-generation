@@ -37,10 +37,11 @@ from typing import Any
 
 import httpx
 from openai import OpenAI
-from transformers import AutoTokenizer
+from transformers import AutoTokenizer, GenerationConfig
 
 from utils.prompts import (
     REASONER_SYSTEM_PROMPT,
+    REASONER_SYSTEM_PROMPT_CHANNEL,
     build_breakpoint_selector_prompt,
     build_chat_prompt,
     build_final_updater_prompt,
@@ -87,8 +88,13 @@ class RolloutConfig:
     final_think_budget: int = 8192
     drafter_think_budget: int = 768
     drafter_max_tokens: int = 8192
-    reasoner_temp: float = 0.6
-    updater_temp: float = 0.2
+    # None -> resolve from `generation_config.json` (falling back to think-tag defaults).
+    reasoner_temp: float | None = None
+    updater_temp: float | None = None
+    top_p: float | None = None
+    top_k: int | None = None
+    reasoner_effort: str | None = None
+    drafter_effort: str | None = None
     workers: int = 4
     save_files: bool = True
     md_limit: int = 50
@@ -96,6 +102,27 @@ class RolloutConfig:
     seed: int = 123
     out_dir: str = "/data/ujan/iterative-generation/outputs/deepmath_v6"
     only_sample_ids: list[str] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class ModelFormat:
+    """Model-specific reasoning/channel delimiters for `/v1/completions` rollouts."""
+
+    name: str  # "think_tags" (Qwen-style) or "channel" (Muse-Glimmer-style)
+    uses_think_tags: bool
+    supports_reasoning_effort: bool
+    reasoner_system_prompt: str
+    think_prefix: str
+    answer_prefix: str
+    think_stop: tuple[str, ...]
+    answer_stop: tuple[str, ...]
+    close_think_token: str
+    close_think_to_answer: str
+    close_think_id: int | None
+    think_stop_token_ids: tuple[int, ...]
+    answer_stop_token_ids: tuple[int, ...]
+    incomplete_ban_ids: tuple[int, ...]
+    post_sync_tag_ban_ids: tuple[int, ...]
 
 
 @dataclass
@@ -114,7 +141,9 @@ class RolloutState:
     """Mutable trajectory state updated across steps of a single sample rollout."""
 
     base_prompt: str
+    model_trace: str = "<think>\n"
     assistant_trace: str = "<think>\n"
+    system_prompt: str = REASONER_SYSTEM_PROMPT
     current_draft: str = ""
     draft_version: int = 0
     new_thoughts: str = ""
@@ -152,8 +181,20 @@ def parse_args() -> RolloutConfig:
     parser.add_argument("--final-think-budget", type=int, default=8192)
     parser.add_argument("--drafter-think-budget", type=int, default=768)
     parser.add_argument("--drafter-max-tokens", type=int, default=8192)
-    parser.add_argument("--reasoner-temp", type=float, default=0.6)
-    parser.add_argument("--updater-temp", type=float, default=0.2)
+    parser.add_argument("--reasoner-temp", type=float, default=None)
+    parser.add_argument("--updater-temp", type=float, default=None)
+    parser.add_argument("--top-p", type=float, default=None)
+    parser.add_argument("--top-k", type=int, default=None)
+    parser.add_argument(
+        "--reasoner-effort",
+        default=None,
+        help="Optional reasoning_effort for Call A on supported templates (e.g. low/medium/high/xhigh).",
+    )
+    parser.add_argument(
+        "--drafter-effort",
+        default=None,
+        help="Optional reasoning_effort for Call B2 on supported templates (e.g. low/medium/high/xhigh).",
+    )
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--no-save-files", dest="save_files", action="store_false", help="Skip writing per-sample response_v*.txt files.")
     parser.add_argument("--md-limit", type=int, default=50, help="Max traces to render into traces.md at end (0 disables).")
@@ -170,19 +211,26 @@ def parse_args() -> RolloutConfig:
     return RolloutConfig(**vars(ns))
 
 
-def get_stop_reason(choice: Any) -> str | None:
-    """Extract vLLM's matched stop string from an OpenAI completion choice."""
+def get_stop_reason(choice: Any) -> str | int | None:
+    """Extract vLLM's matched stop string or stop token ID from an OpenAI completion choice."""
     reason = getattr(choice, "stop_reason", None)
     if reason is None and hasattr(choice, "model_extra") and choice.model_extra:
         reason = choice.model_extra.get("stop_reason")
     return reason
 
 
+def _single_token_id(tokenizer: AutoTokenizer, text: str) -> int | None:
+    """Return the token ID if `text` encodes to exactly one token, else None."""
+    ids = tokenizer.encode(text, add_special_tokens=False)
+    return ids[0] if len(ids) == 1 else None
+
+
 def get_post_sync_tag_ban_ids(tokenizer: AutoTokenizer, close_think_id: int | None) -> list[int]:
-    """Find first-token IDs of stray XML/whitespace tokens to suppress on token 0 right after `<file_sync>`."""
+    """Find first-token IDs of stray XML/punctuation/whitespace starts to suppress on token 0 after `<file_sync>`."""
     candidates = [
         "<", "</", " <", " </", " ", "\t", "\n", "\n\n", "\n<", "\n</",
         "<draft>", "</draft>", "<file_sync>", "</file_sync>", "<done/>", "</done>",
+        "<|start|>", "...", " ...", "```", " ```",
     ]
     ban = {ids[0] for s in candidates if (ids := tokenizer.encode(s, add_special_tokens=False))}
     if close_think_id is not None:
@@ -190,20 +238,148 @@ def get_post_sync_tag_ban_ids(tokenizer: AutoTokenizer, close_think_id: int | No
     return sorted(ban)
 
 
-def init_rollout_state(tokenizer: AutoTokenizer, question: str) -> RolloutState:
-    """Render the Reasoner chat prefix up to `<think>\\n` and initialize empty rollout state."""
+def detect_model_format(tokenizer: AutoTokenizer) -> ModelFormat:
+    """Detect Qwen-style `<think>` tags vs. Muse-Glimmer `to=self`/`to=user` channels from chat template."""
+    probe = build_chat_prompt(tokenizer, [{"role": "user", "content": "hi"}], enable_thinking=True)
+
+    if probe.endswith("<think>\n"):
+        close_tok = "</think>"
+        think_stop = ("</think>", "<|im_end|>")
+        answer_stop = ("<|im_end|>",)
+        close_id = _single_token_id(tokenizer, close_tok)
+        return ModelFormat(
+            name="think_tags",
+            uses_think_tags=True,
+            supports_reasoning_effort=False,
+            reasoner_system_prompt=REASONER_SYSTEM_PROMPT,
+            think_prefix="",
+            answer_prefix="",
+            think_stop=think_stop,
+            answer_stop=answer_stop,
+            close_think_token=close_tok,
+            close_think_to_answer="\n</think>\n\n",
+            close_think_id=close_id,
+            think_stop_token_ids=tuple(tid for s in think_stop if (tid := _single_token_id(tokenizer, s)) is not None),
+            answer_stop_token_ids=tuple(tid for s in answer_stop if (tid := _single_token_id(tokenizer, s)) is not None),
+            incomplete_ban_ids=(close_id,) if close_id is not None else (),
+            post_sync_tag_ban_ids=tuple(get_post_sync_tag_ban_ids(tokenizer, close_id)),
+        )
+
+    if probe.endswith("<|start|>assistant"):
+        close_tok = "<|eom|>"
+        think_stop = ("<|eom|>", "<|eot|>", "<|end_of_text|>")
+        answer_stop = ("<|eot|>", "<|end_of_text|>")
+        close_id = _single_token_id(tokenizer, close_tok)
+        incomp = tuple(
+            tid for s in ("<|eom|>", "<|eot|>", "<|end_of_text|>") if (tid := _single_token_id(tokenizer, s)) is not None
+        )
+        return ModelFormat(
+            name="channel",
+            uses_think_tags=False,
+            supports_reasoning_effort=True,
+            reasoner_system_prompt=REASONER_SYSTEM_PROMPT_CHANNEL,
+            think_prefix=" to=self<|message|>",
+            answer_prefix=" to=user<|message|>",
+            think_stop=think_stop,
+            answer_stop=answer_stop,
+            close_think_token=close_tok,
+            close_think_to_answer="<|eom|><|start|>assistant to=user<|message|>",
+            close_think_id=close_id,
+            think_stop_token_ids=tuple(tid for s in think_stop if (tid := _single_token_id(tokenizer, s)) is not None),
+            answer_stop_token_ids=tuple(tid for s in answer_stop if (tid := _single_token_id(tokenizer, s)) is not None),
+            incomplete_ban_ids=incomp,
+            post_sync_tag_ban_ids=tuple(get_post_sync_tag_ban_ids(tokenizer, close_id)),
+        )
+
+    raise ValueError(f"Unsupported chat template suffix: {probe[-80:]!r}")
+
+
+def resolve_sampling_defaults(cfg: RolloutConfig, fmt: ModelFormat) -> None:
+    """Populate unset sampling parameters from `generation_config.json` and model format defaults."""
+    try:
+        gc = GenerationConfig.from_pretrained(cfg.model)
+    except Exception:
+        gc = None
+
+    if cfg.top_p is None:
+        cfg.top_p = float(gc.top_p) if (gc and gc.top_p is not None) else 0.95
+    if cfg.top_k is None and gc and gc.top_k is not None and gc.top_k > 0:
+        cfg.top_k = int(gc.top_k)
+
+    if fmt.uses_think_tags:
+        if cfg.reasoner_temp is None:
+            cfg.reasoner_temp = 0.6
+        if cfg.updater_temp is None:
+            cfg.updater_temp = 0.2
+    else:
+        default_temp = float(gc.temperature) if (gc and gc.temperature is not None) else 1.0
+        if cfg.reasoner_temp is None:
+            cfg.reasoner_temp = default_temp
+        if cfg.updater_temp is None:
+            cfg.updater_temp = default_temp
+        if fmt.supports_reasoning_effort:
+            if cfg.reasoner_effort is None:
+                cfg.reasoner_effort = "xhigh"
+            if cfg.drafter_effort is None:
+                cfg.drafter_effort = "medium"
+
+
+def build_extra_body(
+    cfg: RolloutConfig,
+    stop_token_ids: tuple[int, ...] = (),
+    include_top_k: bool = True,
+) -> dict[str, Any]:
+    """Build vLLM `extra_body` with `add_special_tokens=False` (avoids double-BOS) and optional `top_k`/`stop_token_ids`."""
+    body: dict[str, Any] = {"add_special_tokens": False}
+    if include_top_k and cfg.top_k is not None:
+        body["top_k"] = cfg.top_k
+    if stop_token_ids:
+        body["stop_token_ids"] = list(stop_token_ids)
+    return body
+
+
+def strip_control_tokens(text: str, fmt: ModelFormat) -> str:
+    """Strip any stray trailing channel/EOS control tokens from a generated chunk."""
+    cleaned = text
+    for tok in (*fmt.think_stop, *fmt.answer_stop):
+        if tok in cleaned:
+            cleaned = cleaned.replace(tok, "")
+    return cleaned
+
+
+def init_rollout_state(
+    tokenizer: AutoTokenizer,
+    question: str,
+    cfg: RolloutConfig,
+    fmt: ModelFormat,
+) -> RolloutState:
+    """Render the Reasoner chat prefix up to private reasoning and initialize empty rollout state."""
+    effort = cfg.reasoner_effort if fmt.supports_reasoning_effort else None
     full_prefix = build_chat_prompt(
         tokenizer,
         [
-            {"role": "system", "content": REASONER_SYSTEM_PROMPT},
+            {"role": "system", "content": fmt.reasoner_system_prompt},
             {"role": "user", "content": question},
         ],
         enable_thinking=True,
+        reasoning_effort=effort,
     )
-    think_open = "<think>\n"
-    if not full_prefix.endswith(think_open):
-        raise ValueError(f"Unexpected chat template suffix: {full_prefix[-80:]!r}")
-    return RolloutState(base_prompt=full_prefix[: -len(think_open)])
+    if fmt.uses_think_tags:
+        think_open = "<think>\n"
+        if not full_prefix.endswith(think_open):
+            raise ValueError(f"Unexpected chat template suffix: {full_prefix[-80:]!r}")
+        return RolloutState(
+            base_prompt=full_prefix[: -len(think_open)],
+            model_trace=think_open,
+            assistant_trace=think_open,
+            system_prompt=fmt.reasoner_system_prompt,
+        )
+    return RolloutState(
+        base_prompt=full_prefix,
+        model_trace=fmt.think_prefix,
+        assistant_trace="<think>\n",
+        system_prompt=fmt.reasoner_system_prompt,
+    )
 
 
 def get_step_budgets(step: int, cfg: RolloutConfig) -> tuple[int, int, int]:
@@ -222,56 +398,79 @@ def get_step_budgets(step: int, cfg: RolloutConfig) -> tuple[int, int, int]:
 def generate_think_chunk(
     client: OpenAI,
     cfg: RolloutConfig,
+    fmt: ModelFormat,
     state: RolloutState,
     budget: int,
-    close_think_id: int | None,
-    post_sync_tag_ban_ids: list[int],
-) -> tuple[str, str | None, str | None]:
-    """Call A: generate the next `<think>` lookahead chunk from the paused trajectory.
+) -> tuple[str, str | None, str | int | None]:
+    """Call A: generate the next private-reasoning lookahead chunk from the paused trajectory.
 
-    Right after `<file_sync>`, suppresses stray XML/whitespace starts on token 0 (and `</think>`
-    only if the synced draft still has `[TBD]`) to prevent closing-tag loops and premature stops.
+    Right after `<file_sync>`, suppresses stray tag/ellipsis starts on token 0, and if the synced
+    draft still has `[TBD]`, suppresses thinking-close tokens for a short prefix (32 tokens) so
+    the model actually continues reasoning instead of stopping after a single filler token.
     """
-    prompt = state.base_prompt + state.assistant_trace
-    first_token_text = ""
+    prompt = state.base_prompt + state.model_trace
+    stop_strs = list(fmt.think_stop) + ["<draft>"]
+    extra_body = build_extra_body(cfg, fmt.think_stop_token_ids)
+    prefix_text = ""
     remaining = budget
 
     if state.just_synced and budget > 1:
-        ban = list(post_sync_tag_ban_ids)
-        if state.just_synced_incomplete and close_think_id is not None:
-            ban.append(close_think_id)
-        if ban:
+        ban0 = list(fmt.post_sync_tag_ban_ids)
+        if state.just_synced_incomplete:
+            ban0.extend(fmt.incomplete_ban_ids)
+        if ban0:
             r0 = client.completions.create(
                 model=cfg.model,
                 prompt=prompt,
                 max_tokens=1,
                 temperature=cfg.reasoner_temp,
-                top_p=0.95,
-                stop=["</think>", "<draft>", "<|im_end|>"],
-                logit_bias={str(tid): -100 for tid in ban},
+                top_p=cfg.top_p,
+                stop=stop_strs,
+                logit_bias={str(tid): -100 for tid in sorted(set(ban0))},
+                extra_body=extra_body,
             )
             c0 = r0.choices[0]
-            first_token_text = c0.text or ""
+            prefix_text += c0.text or ""
             if c0.finish_reason != "length":
-                return first_token_text, c0.finish_reason, get_stop_reason(c0)
-            remaining = max(1, budget - 1)
+                return prefix_text, c0.finish_reason, get_stop_reason(c0)
+            remaining = max(1, remaining - 1)
+
+        if state.just_synced_incomplete and fmt.incomplete_ban_ids and remaining > 1:
+            guard_toks = min(31, remaining - 1)
+            rg = client.completions.create(
+                model=cfg.model,
+                prompt=prompt + prefix_text,
+                max_tokens=guard_toks,
+                temperature=cfg.reasoner_temp,
+                top_p=cfg.top_p,
+                stop=stop_strs,
+                logit_bias={str(tid): -100 for tid in sorted(set(fmt.incomplete_ban_ids))},
+                extra_body=extra_body,
+            )
+            cg = rg.choices[0]
+            prefix_text += cg.text or ""
+            if cg.finish_reason != "length":
+                return prefix_text, cg.finish_reason, get_stop_reason(cg)
+            remaining = max(1, remaining - guard_toks)
 
     r1 = client.completions.create(
         model=cfg.model,
-        prompt=prompt + first_token_text,
+        prompt=prompt + prefix_text,
         max_tokens=remaining,
         temperature=cfg.reasoner_temp,
-        top_p=0.95,
-        stop=["</think>", "<draft>", "<|im_end|>"],
+        top_p=cfg.top_p,
+        stop=stop_strs,
+        extra_body=extra_body,
     )
     c1 = r1.choices[0]
-    return first_token_text + (c1.text or ""), c1.finish_reason, get_stop_reason(c1)
+    return prefix_text + (c1.text or ""), c1.finish_reason, get_stop_reason(c1)
 
 
 def select_breakpoint(
     client: OpenAI,
     tokenizer: AutoTokenizer,
     cfg: RolloutConfig,
+    fmt: ModelFormat,
     state: RolloutState,
     raw_chunk: str,
     win_min: int,
@@ -302,14 +501,16 @@ def select_breakpoint(
         candidate_labels=[c[0] for c in candidates],
         allow_end=allow_end,
         step=step,
-    )
+        reasoning_effort=("low" if fmt.supports_reasoning_effort else None),
+    ) + fmt.answer_prefix
     resp = client.completions.create(
         model=cfg.model,
         prompt=prompt,
         max_tokens=16,
-        # this is fine here
+        # Deterministic single-label selection (`CUT_k` or `END`).
         temperature=0.0,
-        stop=["<|im_end|>"],
+        stop=list(fmt.answer_stop),
+        extra_body=build_extra_body(cfg, fmt.answer_stop_token_ids, include_top_k=False),
     )
     raw_choice = (resp.choices[0].text or "").strip()
     match = re.search(r"\b(CUT_\d+|END)\b", raw_choice)
@@ -329,10 +530,11 @@ def resolve_think_step(
     client: OpenAI,
     tokenizer: AutoTokenizer,
     cfg: RolloutConfig,
+    fmt: ModelFormat,
     state: RolloutState,
     raw_chunk: str,
     finish_reason: str | None,
-    stop_reason: str | None,
+    stop_reason: str | int | None,
     win_min: int,
     win_max: int,
     step: int,
@@ -342,6 +544,7 @@ def resolve_think_step(
     Returns `(kept_chunk, cut_label, stopped_thinking, hit_max_steps)`.
     """
     is_last_step = step == cfg.max_steps
+    raw_chunk = strip_control_tokens(raw_chunk, fmt)
 
     # Case 1: Call A voluntarily stopped at `<draft>`.
     if stop_reason == "<draft>":
@@ -350,14 +553,18 @@ def resolve_think_step(
         # If Call A solved past `win_max` on step 1 before emitting `<draft>`, splice an earlier milestone.
         if not is_last_step and state.draft_version == 0 and toks > win_max:
             kept, cut_label, _ = select_breakpoint(
-                client, tokenizer, cfg, state, kept, win_min=win_min, win_max=win_max, allow_end=False, step=step
+                client, tokenizer, cfg, fmt, state, kept, win_min=win_min, win_max=win_max, allow_end=False, step=step
             )
             return kept, cut_label, False, False
         # On the final step, proceed cleanly into finalization without flagging `hit_max_steps`.
         return kept, "voluntary_draft", is_last_step, False
 
-    # Case 2: Call A closed `</think>` or hit EOS naturally.
-    natural_stop = stop_reason in ("</think>", "<|im_end|>") or finish_reason == "stop"
+    # Case 2: Call A closed private reasoning or hit EOS naturally.
+    natural_stop = (
+        stop_reason in fmt.think_stop
+        or stop_reason in fmt.think_stop_token_ids
+        or finish_reason == "stop"
+    )
     if natural_stop:
         trimmed = trim_trailing_fragment(raw_chunk)
         toks = len(tokenizer.encode(trimmed, add_special_tokens=False)) if trimmed else 0
@@ -369,6 +576,7 @@ def resolve_think_step(
             client,
             tokenizer,
             cfg,
+            fmt,
             state,
             trimmed,
             win_min=win_min,
@@ -386,6 +594,7 @@ def resolve_think_step(
         client,
         tokenizer,
         cfg,
+        fmt,
         state,
         raw_chunk,
         win_min=win_min,
@@ -403,7 +612,7 @@ def append_thought_chunk(
     budget: int,
     kept_chunk: str,
     finish_reason: str | None,
-    stop_reason: str | None,
+    stop_reason: str | int | None,
     cut_label: str,
 ) -> None:
     """Normalize leading whitespace on a selected `<think>` chunk and append it to rollout state."""
@@ -415,6 +624,7 @@ def append_thought_chunk(
     state.total_cot_tokens += chunk_toks
 
     if chunk:
+        state.model_trace += chunk
         state.assistant_trace += chunk
         state.new_thoughts += ("\n" if state.new_thoughts else "") + chunk
         state.all_thoughts.append(chunk)
@@ -436,54 +646,60 @@ def call_drafter(
     client: OpenAI,
     tokenizer: AutoTokenizer,
     cfg: RolloutConfig,
+    fmt: ModelFormat,
     prompt: str,
 ) -> DraftOutput:
-    """Call B2 (thinking enabled, two-phase): bound private `<think>`, then emit full draft.
+    """Call B2 (thinking enabled, two-phase): bound private reasoning, then emit full draft.
 
-    Phase 1 caps `<think>` at `cfg.drafter_think_budget` so contradictions cannot cause
+    Phase 1 caps private reasoning at `cfg.drafter_think_budget` so contradictions cannot cause
     multi-thousand-token spirals; Phase 2 gives the draft itself up to `cfg.drafter_max_tokens`.
     """
-    # Phase 1: generate bounded private thinking.
+    # Phase 1: generate bounded private thinking inside the model's native reasoning delimiter.
+    think_prompt = prompt + fmt.think_prefix
     r_think = client.completions.create(
         model=cfg.model,
-        prompt=prompt,
+        prompt=think_prompt,
         max_tokens=cfg.drafter_think_budget,
         temperature=cfg.updater_temp,
-        top_p=0.95,
-        stop=["</think>", "<|im_end|>"],
+        top_p=cfg.top_p,
+        stop=list(fmt.think_stop),
+        extra_body=build_extra_body(cfg, fmt.think_stop_token_ids),
     )
     c_think = r_think.choices[0]
-    think_raw = c_think.text or ""
+    think_raw = strip_control_tokens(c_think.text or "", fmt)
     think_stop = get_stop_reason(c_think)
     think_capped = c_think.finish_reason == "length"
+    closed_think_cleanly = think_stop in (fmt.close_think_token, fmt.close_think_id)
 
-    # If the model ended with EOS without closing `</think>`, flag truncated.
-    if not think_capped and think_stop != "</think>":
+    # If the model ended with EOS without closing its reasoning block, flag truncated.
+    if not think_capped and not closed_think_cleanly:
         think_text = think_raw.strip()
         think_toks = len(tokenizer.encode(think_text, add_special_tokens=False)) if think_text else 0
         return DraftOutput(text="", think=think_text, think_tokens=think_toks, truncated=True)
 
     if think_capped:
         think_text = snap_to_boundary(think_raw)
-        close_suffix = "\nDone auditing. I will now output the concise updated response.txt.\n</think>\n\n"
+        close_suffix = "\nDone auditing. I will now output the concise updated response.txt." + fmt.close_think_to_answer
     else:
         think_text = think_raw.rstrip()
-        close_suffix = "\n</think>\n\n"
+        close_suffix = fmt.close_think_to_answer
     think_toks = len(tokenizer.encode(think_text, add_special_tokens=False)) if think_text else 0
 
-    # Phase 2: generate the clean draft output after `</think>` (vLLM prefix-caches Phase 1).
+    # Phase 2: generate the clean draft output in the user-facing channel (vLLM prefix-caches Phase 1).
     r_draft = client.completions.create(
         model=cfg.model,
-        prompt=prompt + think_text + close_suffix,
+        prompt=think_prompt + think_text + close_suffix,
         max_tokens=cfg.drafter_max_tokens,
         temperature=cfg.updater_temp,
-        top_p=0.95,
-        stop=["<|im_end|>"],
+        top_p=cfg.top_p,
+        stop=list(fmt.answer_stop),
+        extra_body=build_extra_body(cfg, fmt.answer_stop_token_ids),
     )
     c_draft = r_draft.choices[0]
     draft_raw = c_draft.text or ""
     if "</think>" in draft_raw:
         _, _, draft_raw = draft_raw.rpartition("</think>")
+    draft_raw = strip_control_tokens(draft_raw, fmt)
 
     if c_draft.finish_reason == "length":
         return DraftOutput(
@@ -506,6 +722,7 @@ def generate_intermediate_draft(
     client: OpenAI,
     tokenizer: AutoTokenizer,
     cfg: RolloutConfig,
+    fmt: ModelFormat,
     question: str,
     state: RolloutState,
     step: int,
@@ -518,14 +735,17 @@ def generate_intermediate_draft(
         new_thoughts=state.new_thoughts,
         draft_version=state.draft_version,
         step=step,
+        uses_think_tags=fmt.uses_think_tags,
+        reasoning_effort=(cfg.drafter_effort if fmt.supports_reasoning_effort else None),
     )
-    return call_drafter(client, tokenizer, cfg, prompt)
+    return call_drafter(client, tokenizer, cfg, fmt, prompt)
 
 
 def generate_final_draft(
     client: OpenAI,
     tokenizer: AutoTokenizer,
     cfg: RolloutConfig,
+    fmt: ModelFormat,
     question: str,
     state: RolloutState,
 ) -> DraftOutput:
@@ -545,8 +765,10 @@ def generate_final_draft(
         current_draft=state.current_draft,
         all_thoughts="\n\n".join(state.all_thoughts),
         allow_no_change=has_clean_complete_draft,
+        uses_think_tags=fmt.uses_think_tags,
+        reasoning_effort=(cfg.drafter_effort if fmt.supports_reasoning_effort else None),
     )
-    return call_drafter(client, tokenizer, cfg, prompt)
+    return call_drafter(client, tokenizer, cfg, fmt, prompt)
 
 
 def should_apply_draft(draft_out: DraftOutput, current_draft: str) -> bool:
@@ -578,7 +800,9 @@ def apply_and_sync_draft(
     words, sync_tag = sync_response_file(sample_dir, state.draft_version, content)
 
     suffix = "\n</think>\n<done/>" if close_trace else "\n"
-    state.assistant_trace += f"\n<draft>\n{content}\n</draft>\n{sync_tag}{suffix}"
+    draft_block = f"\n<draft>\n{content}\n</draft>\n{sync_tag}"
+    state.model_trace += draft_block + "\n"
+    state.assistant_trace += draft_block + suffix
 
     state.drafts.append(
         DraftRecord(
@@ -634,7 +858,7 @@ def build_trace_result(sample: dict[str, Any], state: RolloutState) -> TraceResu
         source=sample["source"],
         question=sample["question"],
         metadata=sample["metadata"],
-        system_prompt=REASONER_SYSTEM_PROMPT,
+        system_prompt=state.system_prompt,
         assistant_trace=state.assistant_trace,
         final_response=state.current_draft,
         drafts=state.drafts,
@@ -666,10 +890,9 @@ def rollout_sample(
     client: OpenAI,
     tokenizer: AutoTokenizer,
     cfg: RolloutConfig,
+    fmt: ModelFormat,
     sample: dict[str, Any],
     files_root: Path | None,
-    close_think_id: int | None,
-    post_sync_tag_ban_ids: list[int],
 ) -> RolloutState:
     """Run one complete Stage-1 interleaved rollout for a single prompt (thread-safe).
 
@@ -677,23 +900,21 @@ def rollout_sample(
     timeout) always runs on the main thread.
     """
     sample_dir = (files_root / sample["sample_id"]) if files_root is not None else None
-    state = init_rollout_state(tokenizer, sample["question"])
+    state = init_rollout_state(tokenizer, sample["question"], cfg, fmt)
 
     # --- Interleaved think -> B1 cut-point -> B2 thinking-scribe -> file_sync loop ---
     for step in range(1, cfg.max_steps + 1):
         win_min, win_max, gen_budget = get_step_budgets(step, cfg)
         state.pause_budgets.append(gen_budget)
 
-        # Call A: generate a generous lookahead chunk inside the open `<think>` block.
-        raw_chunk, finish_reason, stop_reason = generate_think_chunk(
-            client, cfg, state, gen_budget, close_think_id, post_sync_tag_ban_ids
-        )
+        # Call A: generate a generous lookahead chunk inside the open private-reasoning block.
+        raw_chunk, finish_reason, stop_reason = generate_think_chunk(client, cfg, fmt, state, gen_budget)
         state.just_synced = False
         state.just_synced_incomplete = False
 
         # Call B1 (when needed): select a clean semantic boundary inside `[win_min, win_max]`.
         kept_chunk, cut_label, stopped_thinking, hit_max = resolve_think_step(
-            client, tokenizer, cfg, state, raw_chunk, finish_reason, stop_reason, win_min, win_max, step
+            client, tokenizer, cfg, fmt, state, raw_chunk, finish_reason, stop_reason, win_min, win_max, step
         )
         append_thought_chunk(state, tokenizer, step, gen_budget, kept_chunk, finish_reason, stop_reason, cut_label)
 
@@ -706,20 +927,22 @@ def rollout_sample(
 
         # Call B2 (scribe mode, bounded thinking): update `response.txt` strictly from kept reasoning.
         trigger = "voluntary_draft" if stop_reason == "<draft>" else "pause"
-        draft_out = generate_intermediate_draft(client, tokenizer, cfg, sample["question"], state, step)
+        draft_out = generate_intermediate_draft(client, tokenizer, cfg, fmt, sample["question"], state, step)
         if draft_out.truncated:
             state.any_draft_truncated = True
             if not state.assistant_trace.endswith("\n"):
+                state.model_trace += "\n"
                 state.assistant_trace += "\n"
         elif should_apply_draft(draft_out, state.current_draft):
             apply_and_sync_draft(state, sample_dir, draft_out, step, trigger=trigger, cut_label=cut_label)
         else:
             state.num_no_change += 1
             if not state.assistant_trace.endswith("\n"):
+                state.model_trace += "\n"
                 state.assistant_trace += "\n"
 
     # --- Final polish pass (Call B2): resolve any [TBD] and close `</think><done/>` ---
-    final_out = generate_final_draft(client, tokenizer, cfg, sample["question"], state)
+    final_out = generate_final_draft(client, tokenizer, cfg, fmt, sample["question"], state)
     if final_out.truncated:
         state.any_draft_truncated = True
         state.assistant_trace += "\n</think>\n<done/>"
@@ -822,22 +1045,26 @@ def write_outputs(results: list[TraceResult], jsonl_path: Path, md_path: Path, m
 
 def main() -> None:
     """Run Stage-1 interleaved rollout generation across sampled prompts."""
-    # 1. Parse experimental settings and persist config.json for reproducibility.
+    # 1. Parse CLI args, detect model chat format, resolve sampling defaults, and save config.json.
     cfg = parse_args()
     out_dir = Path(cfg.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     files_root: Path | None = (out_dir / "files") if cfg.save_files else None
     if files_root is not None:
         files_root.mkdir(parents=True, exist_ok=True)
-    (out_dir / "config.json").write_text(json.dumps(asdict(cfg), indent=2), encoding="utf-8")
 
-    # 2. Load tokenizer (resolve `</think>` and post-sync ban IDs), sized vLLM client, and prompts.
+    # 2. Load tokenizer, detect model delimiters/format, resolve sampling defaults, and load prompts.
     print(f"Loading tokenizer for {cfg.model}...", flush=True)
     tokenizer = AutoTokenizer.from_pretrained(cfg.model)
-    close_think_ids = tokenizer.encode("</think>", add_special_tokens=False)
-    close_think_id = close_think_ids[0] if len(close_think_ids) == 1 else None
-    post_sync_tag_ban_ids = get_post_sync_tag_ban_ids(tokenizer, close_think_id)
-    print(f"</think> token id: {close_think_id} | post-sync tag ban ids: {post_sync_tag_ban_ids}", flush=True)
+    fmt = detect_model_format(tokenizer)
+    resolve_sampling_defaults(cfg, fmt)
+    (out_dir / "config.json").write_text(json.dumps(asdict(cfg), indent=2), encoding="utf-8")
+    print(
+        f"Format={fmt.name} | close_think={fmt.close_think_token!r} (id={fmt.close_think_id}) | "
+        f"sampling: reasoner_T={cfg.reasoner_temp}, updater_T={cfg.updater_temp}, top_p={cfg.top_p}, top_k={cfg.top_k} | "
+        f"effort: reasoner={cfg.reasoner_effort}, drafter={cfg.drafter_effort}",
+        flush=True,
+    )
 
     print(
         f"Sampling {cfg.deepmath_n} DeepMath [{cfg.diff_min}, {cfg.diff_max}] + {cfg.tulu_n} Tulu-IF prompts (seed={cfg.seed})...",
@@ -922,16 +1149,14 @@ def main() -> None:
         if workers == 1:
             for sample in samples:
                 try:
-                    state = rollout_sample(client, tokenizer, cfg, sample, files_root, close_think_id, post_sync_tag_ban_ids)
+                    state = rollout_sample(client, tokenizer, cfg, fmt, sample, files_root)
                     record_completion(sample, state)
                 except Exception as exc:
                     record_error(sample, exc)
         else:
             with ThreadPoolExecutor(max_workers=workers) as pool:
                 future_to_sample = {
-                    pool.submit(
-                        rollout_sample, client, tokenizer, cfg, sample, files_root, close_think_id, post_sync_tag_ban_ids
-                    ): sample
+                    pool.submit(rollout_sample, client, tokenizer, cfg, fmt, sample, files_root): sample
                     for sample in samples
                 }
                 for fut in as_completed(future_to_sample):

@@ -5,7 +5,7 @@ from __future__ import annotations
 from transformers import AutoTokenizer
 
 
-# System prompt shared by the main Reasoner (Call A) and saved into SFT traces.
+# System prompt shared by the main Reasoner (Call A) and saved into SFT traces (think-tag models).
 REASONER_SYSTEM_PROMPT = """\
 You are a helpful assistant working in an environment with a live output file (`response.txt`).
 The environment automatically captures every `<draft>...</draft>` block you emit inside `<think>...</think>`, overwrites `response.txt`, returns `<file_sync>...</file_sync>`, and delivers the final `response.txt` directly to the user when you finish.
@@ -15,6 +15,43 @@ Workflow:
 2. Start drafting early: after brief initial reasoning, write a concise partial solution into `<draft>...</draft>` using `[TBD]` for unfinished parts.
 3. After `<file_sync>`, immediately continue solving the task or refining the draft — work out `[TBD]` sections, fix errors, and verify your work.
 4. When `response.txt` is complete and verified, close `</think>` and output only `<done/>`. Do NOT repeat the answer after `</think>` and do NOT discuss the file-sync mechanics in your thoughts."""
+
+
+# Channel-agnostic reasoner prompt for models whose private reasoning uses channels (e.g. `to=self`)
+# rather than literal `<think>...</think>` tags.
+REASONER_SYSTEM_PROMPT_CHANNEL = """\
+You are a helpful assistant working with a live output file (`response.txt`).
+Every `<draft>...</draft>` block you emit inside your private reasoning overwrites `response.txt` and returns a brief sync confirmation, and the final `response.txt` is delivered directly to the user when you finish.
+
+Steps:
+1. Reason step-by-step in your private reasoning.
+2. Start drafting early: after brief initial reasoning, write a concise partial solution into `<draft>...</draft>` using `[TBD]` for unfinished parts.
+3. After each draft update is confirmed, immediately continue solving the task or refining the draft — work out `[TBD]` sections, fix errors, and verify your work.
+4. When `response.txt` is complete and verified, finish your private reasoning. Do NOT discuss the file-sync mechanics or drafting setup in your thoughts."""
+
+
+# Open-ended (no `[TBD]`) reasoner prompts: frame `response.txt` as a provisional working draft
+# that can be freely reorganized, revised, condensed, or replaced as reasoning develops.
+REASONER_OPEN_SYSTEM_PROMPT = """\
+You are a helpful assistant working with a live output file (`response.txt`).
+Every `<draft>...</draft>` block you emit inside `<think>...</think>` overwrites `response.txt` and returns a brief sync confirmation, and the final `response.txt` is delivered directly to the user when you finish.
+
+Steps:
+1. Think step-by-step inside `<think>...</think>`.
+2. Start drafting early: after brief initial reasoning, write an initial working draft into `<draft>...</draft>` (rough notes, setup, tentative approach, or partial work).
+3. Treat `response.txt` as a provisional working draft, not locked-in text: after each draft update is confirmed, continue reasoning, critically check what is in the draft, and freely expand, reorganize, condense, revise, or replace earlier parts as your understanding evolves.
+4. When `response.txt` is clean, complete, and verified as the final user-facing response, close `</think>` and output only `<done/>`. Do NOT repeat the answer after `</think>` and do NOT discuss the file-sync mechanics or drafting setup in your thoughts."""
+
+
+REASONER_OPEN_SYSTEM_PROMPT_CHANNEL = """\
+You are a helpful assistant working with a live output file (`response.txt`).
+Every `<draft>...</draft>` block you emit inside your private reasoning overwrites `response.txt` and returns a brief sync confirmation, and the final `response.txt` is delivered directly to the user when you finish.
+
+Steps:
+1. Reason step-by-step in your private reasoning.
+2. Start drafting early: after brief initial reasoning, write an initial working draft into `<draft>...</draft>` (rough notes, setup, tentative approach, or partial work).
+3. Treat `response.txt` as a provisional working draft, not locked-in text: after each draft update is confirmed, continue reasoning, critically check what is in the draft, and freely expand, reorganize, condense, revise, or replace earlier parts as your understanding evolves.
+4. When `response.txt` is clean, complete, and verified as the final user-facing response, finish your private reasoning. Do NOT discuss the file-sync mechanics or drafting setup in your thoughts."""
 
 
 # System prompt for Call B1: picks the cleanest semantic reasoning boundary from pre-marked candidates.
@@ -113,18 +150,84 @@ Strict Output Rules (everything after `</think>`):
 5. Output ONLY the raw final contents of `response.txt` — no `<draft>` tags, no `<file_sync>` tags, no preamble."""
 
 
+# Open-ended (no `[TBD]`) Call-B2 intermediate drafter: maintains a freely editable working draft
+# strictly grounded in Current Draft + New Reasoning without solving ahead (zero-shot).
+DRAFT_UPDATER_OPEN_INTERMEDIATE_SYSTEM = """\
+You are strictly a faithful drafter maintaining an evolving working draft (`response.txt`) during an assistant's reasoning. You are NOT a solver.
+
+How to use your `<think>` block:
+- Keep your private `<think>` block **brief** (under ~200 words). Identify only what new progress, revisions, reframings, open questions, or rejected approaches explicitly appear in "New Reasoning", and how to update "Current Working Draft".
+- Do NOT copy "Current Working Draft", copy "New Reasoning", or rehearse the full draft inside `<think>`.
+- NEVER solve remaining steps, compute new arithmetic/algebra, or independently verify/fix mistakes that "New Reasoning" did not itself resolve.
+
+Strict Output Rules (everything after `</think>`):
+1. Maintain a concise, well-organized **working draft** — early drafts do NOT need to read like a polished final writeup. Intermediate drafts may naturally contain partial derivations, rough working notes, tentative structure, noted dead ends, or brief open questions.
+2. Do NOT use `[TBD]` or `[TODO]` placeholder tags.
+3. Include ONLY setups, partial progress, facts, revisions, open questions, or rejected approaches that ALREADY explicitly appear in "Current Working Draft" or "New Reasoning".
+4. NEVER solve ahead: never simplify expressions, compute values, independently check/fix errors, or state conclusions that "New Reasoning" has not worked out yet.
+5. **Revise freely when justified:** do NOT treat "Current Working Draft" as immutable text to only append onto. You may reorganize sections, condense earlier working notes, reframe the setup, merge steps, drop abandoned dead ends, or replace overturned claims whenever "New Reasoning" clarifies, simplifies, or revises the approach — while avoiding pointless rephrasing of unchanged steps.
+6. Synthesize cleanly rather than dumping raw stream-of-consciousness monologue ("Wait,", "Hmm,", "Actually,", "Correction:").
+7. Output exact token `NO_CHANGE` if "New Reasoning" adds no meaningful progress, revision, or refinement beyond "Current Working Draft".
+8. Output ONLY the raw contents of `response.txt` (or `NO_CHANGE`) — no `<draft>` tags, no `<file_sync>` tags, no preamble."""
+
+
+# Open-ended (no `[TBD]`) Call-B2 final polish prompts: transform rough working draft into the
+# clean, complete, user-facing final response strictly grounded in completed reasoning.
+DRAFT_UPDATER_OPEN_FINAL_OPTIONAL_SYSTEM = """\
+You produce the final, polished user-facing contents of `response.txt` from the assistant's working draft and completed reasoning. You are NOT a solver.
+
+Keep your private `<think>` block brief (under ~200 words): verify whether `Current Working Draft` is already a clean, complete, user-facing final response strictly consistent with the completed reasoning, without rehearsing the full draft inside `<think>`.
+
+Strict Output Rules (everything after `</think>`):
+1. Output exact token `NO_CHANGE` ONLY if `Current Working Draft` is ALREADY a clean, complete, self-contained, user-facing final response — with NO rough working notes, NO open questions, NO abandoned dead ends, NO `[TBD]` placeholders, clearly stated final answer (for math problems, with ONLY the final value/expression inside `\\boxed{...}`, not an equation or full sentence), and needing no corrections or additions from the completed reasoning.
+2. Otherwise, synthesize and reorganize into the clean, complete, self-contained final user-facing response strictly grounded in `Current Working Draft` and `Completed Reasoning Trace` (for math problems, put ONLY the final value/expression inside `\\boxed{...}`, not an equation or full sentence).
+3. Remove ALL intermediate rough notes, tentative scaffolding, open questions, and abandoned dead ends, replacing them with the settled solution from the completed reasoning.
+4. NEVER solve ahead or invent derivations/conclusions not explicitly present in `Current Working Draft` or `Completed Reasoning Trace`.
+5. Keep `response.txt` clean and user-facing: NEVER include internal monologue ("Wait,", "Hmm,", "Correction:", "Actually,").
+6. Output ONLY the raw final contents of `response.txt` (or `NO_CHANGE`) — no `<draft>` tags, no `<file_sync>` tags, no preamble."""
+
+
+DRAFT_UPDATER_OPEN_FINAL_REQUIRED_SYSTEM = """\
+You produce the final, polished user-facing contents of `response.txt` from the assistant's working draft and completed reasoning. You are NOT a solver.
+
+Keep your private `<think>` block brief (under ~200 words): verify the final answer and key steps against the completed reasoning without rehearsing the full draft inside `<think>`.
+
+Strict Output Rules (everything after `</think>`):
+1. You MUST output the complete final `response.txt` — do NOT output `NO_CHANGE`.
+2. Synthesize and reorganize into the clean, complete, self-contained final user-facing response strictly grounded in `Current Working Draft` and `Completed Reasoning Trace` (for math problems, put ONLY the final value/expression inside `\\boxed{...}`, not an equation or full sentence).
+3. Remove ALL intermediate rough notes, tentative scaffolding, open questions, `[TBD]` placeholders, and abandoned dead ends.
+4. NEVER solve ahead or invent derivations/conclusions not explicitly present in `Current Working Draft` or `Completed Reasoning Trace`.
+5. Keep `response.txt` clean and user-facing: NEVER include internal monologue ("Wait,", "Hmm,", "Correction:", "Actually,").
+6. Output ONLY the raw final contents of `response.txt` (or `NO_CHANGE`) — no `<draft>` tags, no `<file_sync>` tags, no preamble."""
+
+
+def _adapt_think_phrasing(text: str, uses_think_tags: bool) -> str:
+    """Replace literal `<think>` / `</think>` wording for models using channel-based reasoning."""
+    if uses_think_tags:
+        return text
+    return (
+        text.replace("How to use your `<think>` block:", "How to use your private reasoning:")
+        .replace("Keep your private `<think>` block", "Keep your private reasoning")
+        .replace("inside `<think>`", "in your private reasoning")
+        .replace("Strict Output Rules (everything after `</think>`):", "Strict Output Rules:")
+    )
+
+
 def build_chat_prompt(
     tokenizer: AutoTokenizer,
     messages: list[dict[str, str]],
-    enable_thinking: bool,
+    enable_thinking: bool = True,
+    reasoning_effort: str | None = None,
 ) -> str:
     """Render a chat message list using the model's exact Jinja chat template."""
-    return tokenizer.apply_chat_template(
-        messages,
-        tokenize=False,
-        add_generation_prompt=True,
-        enable_thinking=enable_thinking,
-    )
+    kwargs: dict[str, object] = {
+        "tokenize": False,
+        "add_generation_prompt": True,
+        "enable_thinking": enable_thinking,
+    }
+    if reasoning_effort is not None:
+        kwargs["reasoning_effort"] = reasoning_effort
+    return tokenizer.apply_chat_template(messages, **kwargs)
 
 
 def build_breakpoint_selector_prompt(
@@ -134,6 +237,7 @@ def build_breakpoint_selector_prompt(
     candidate_labels: list[str],
     allow_end: bool,
     step: int,
+    reasoning_effort: str | None = None,
 ) -> str:
     """Build the Call-B1 prompt for choosing a clean reasoning cut point."""
     draft_display = current_draft if current_draft.strip() else "(empty — no draft written yet)"
@@ -152,6 +256,7 @@ def build_breakpoint_selector_prompt(
             {"role": "user", "content": user_msg},
         ],
         enable_thinking=False,
+        reasoning_effort=reasoning_effort,
     )
 
 
@@ -162,6 +267,8 @@ def build_intermediate_updater_prompt(
     new_thoughts: str,
     draft_version: int,
     step: int,
+    uses_think_tags: bool = True,
+    reasoning_effort: str | None = None,
 ) -> str:
     """Build the Call-B2 prompt (thinking enabled) for updating `response.txt` at a pause."""
     draft_display = current_draft if current_draft.strip() else "(empty — no draft written yet)"
@@ -178,20 +285,29 @@ def build_intermediate_updater_prompt(
             "Output `NO_CHANGE` if nothing in `response.txt` needs updating."
         )
 
+    output_cue = (
+        "After `</think>`, output ONLY the raw updated `response.txt` (or `NO_CHANGE`)."
+        if uses_think_tags
+        else "Output ONLY the raw updated `response.txt` (or `NO_CHANGE`)."
+    )
     user_msg = (
         f"## Original Prompt\n{question}\n\n"
         f"## Current `response.txt` (version {draft_version})\n{draft_display}\n\n"
         f"## New Reasoning Since Last Update (step {step})\n{new_thoughts}\n\n"
         f"{stage_hint}\n"
-        "After `</think>`, output ONLY the raw updated `response.txt` (or `NO_CHANGE`)."
+        f"{output_cue}"
     )
     return build_chat_prompt(
         tokenizer,
         [
-            {"role": "system", "content": DRAFT_UPDATER_INTERMEDIATE_SYSTEM},
+            {
+                "role": "system",
+                "content": _adapt_think_phrasing(DRAFT_UPDATER_INTERMEDIATE_SYSTEM, uses_think_tags),
+            },
             {"role": "user", "content": user_msg},
         ],
         enable_thinking=True,
+        reasoning_effort=reasoning_effort,
     )
 
 
@@ -201,19 +317,21 @@ def build_final_updater_prompt(
     current_draft: str,
     all_thoughts: str,
     allow_no_change: bool,
+    uses_think_tags: bool = True,
+    reasoning_effort: str | None = None,
 ) -> str:
     """Build the Call-B2 prompt (thinking enabled) for finalizing `response.txt`."""
     draft_display = current_draft if current_draft.strip() else "(empty)"
-    system_prompt = (
-        DRAFT_UPDATER_FINAL_OPTIONAL_SYSTEM
-        if allow_no_change
-        else DRAFT_UPDATER_FINAL_REQUIRED_SYSTEM
+    system_prompt = _adapt_think_phrasing(
+        DRAFT_UPDATER_FINAL_OPTIONAL_SYSTEM if allow_no_change else DRAFT_UPDATER_FINAL_REQUIRED_SYSTEM,
+        uses_think_tags,
     )
+    prefix = "After `</think>`, output ONLY" if uses_think_tags else "Output ONLY"
     tail_instruction = (
-        "After `</think>`, output ONLY the final, clean, complete contents of `response.txt` — or "
+        f"{prefix} the final, clean, complete contents of `response.txt` — or "
         "exact token `NO_CHANGE` if `Current In-Progress response.txt` is already final and needs no changes."
         if allow_no_change
-        else "After `</think>`, output ONLY the final, clean, complete contents of `response.txt` with "
+        else f"{prefix} the final, clean, complete contents of `response.txt` with "
         "all `[TBD]` placeholders and scaffolding removed and all prompt requirements satisfied."
     )
     user_msg = (
@@ -229,4 +347,96 @@ def build_final_updater_prompt(
             {"role": "user", "content": user_msg},
         ],
         enable_thinking=True,
+        reasoning_effort=reasoning_effort,
+    )
+
+
+def build_open_intermediate_updater_prompt(
+    tokenizer: AutoTokenizer,
+    question: str,
+    current_draft: str,
+    new_thoughts: str,
+    draft_version: int,
+    step: int,
+    uses_think_tags: bool = True,
+    reasoning_effort: str | None = None,
+) -> str:
+    """Build the open-ended (no `[TBD]`) Call-B2 prompt for updating a mutable working draft."""
+    draft_display = current_draft if current_draft.strip() else "(empty — no draft written yet)"
+    if draft_version == 0:
+        stage_hint = (
+            "This is the first working draft (v1): capture ONLY the setup, initial progress, tentative approach, "
+            "or open questions already present in New Reasoning. Keep it concise and natural — do NOT use `[TBD]` "
+            "tags and do NOT solve ahead."
+        )
+    else:
+        stage_hint = (
+            "Update the working draft from New Reasoning. You may freely reorganize, condense, reframe, drop dead "
+            "ends, or revise earlier parts when New Reasoning clarifies or changes the path — while staying strictly "
+            "grounded (no solving ahead, no `[TBD]` tags). Output `NO_CHANGE` if nothing meaningful changed."
+        )
+
+    output_cue = (
+        "After `</think>`, output ONLY the raw updated `response.txt` (or `NO_CHANGE`)."
+        if uses_think_tags
+        else "Output ONLY the raw updated `response.txt` (or `NO_CHANGE`)."
+    )
+    user_msg = (
+        f"## Original Prompt\n{question}\n\n"
+        f"## Current Working Draft (version {draft_version})\n{draft_display}\n\n"
+        f"## New Reasoning Since Last Update (step {step})\n{new_thoughts}\n\n"
+        f"{stage_hint}\n"
+        f"{output_cue}"
+    )
+    return build_chat_prompt(
+        tokenizer,
+        [
+            {
+                "role": "system",
+                "content": _adapt_think_phrasing(DRAFT_UPDATER_OPEN_INTERMEDIATE_SYSTEM, uses_think_tags),
+            },
+            {"role": "user", "content": user_msg},
+        ],
+        enable_thinking=True,
+        reasoning_effort=reasoning_effort,
+    )
+
+
+def build_open_final_updater_prompt(
+    tokenizer: AutoTokenizer,
+    question: str,
+    current_draft: str,
+    all_thoughts: str,
+    allow_no_change: bool,
+    uses_think_tags: bool = True,
+    reasoning_effort: str | None = None,
+) -> str:
+    """Build the open-ended (no `[TBD]`) Call-B2 prompt for finalizing `response.txt`."""
+    draft_display = current_draft if current_draft.strip() else "(empty)"
+    system_prompt = _adapt_think_phrasing(
+        DRAFT_UPDATER_OPEN_FINAL_OPTIONAL_SYSTEM if allow_no_change else DRAFT_UPDATER_OPEN_FINAL_REQUIRED_SYSTEM,
+        uses_think_tags,
+    )
+    prefix = "After `</think>`, output ONLY" if uses_think_tags else "Output ONLY"
+    tail_instruction = (
+        f"{prefix} the final, clean, complete user-facing contents of `response.txt` — or exact token `NO_CHANGE` "
+        "ONLY if `Current Working Draft` is already clean, complete, user-facing, and free of working notes/open questions."
+        if allow_no_change
+        else f"{prefix} the final, clean, complete user-facing contents of `response.txt` with all working notes, "
+        "open questions, and dead ends removed and all prompt requirements satisfied."
+    )
+    user_msg = (
+        f"## Original Prompt\n{question}\n\n"
+        f"## Current Working Draft\n{draft_display}\n\n"
+        f"## Completed Reasoning Trace\n{all_thoughts}\n\n"
+        f"{tail_instruction}"
+    )
+    return build_chat_prompt(
+        tokenizer,
+        [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_msg},
+        ],
+        enable_thinking=True,
+        reasoning_effort=reasoning_effort,
     )
