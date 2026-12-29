@@ -6,7 +6,7 @@ High-level workflow (see `main()`):
 2. Load the checkpoint into an offline vLLM `LLM` engine (`enable_prefix_caching=True`).
 3. Run multi-turn interactive Stage-1 rollouts (or standard think-then-answer) across all rollouts:
    - Stop on `</draft>` or `</think>` inside `<think>` (`skip_special_tokens=False`).
-   - Whenever a sample closes `</draft>`, overwrite `response.txt` in memory, inject
+   - Whenever a sample closes a nonempty draft, overwrite `response.txt` in memory, inject
      `<file_sync>response.txt updated (version V, W words).</file_sync>\\n`, and continue.
    - Whenever a sample closes `</think>`, run a final short completion to check for `<done/>`.
 4. Score drafting behavior, `<file_sync>` hallucination, `[TBD]` usage, clean termination,
@@ -45,9 +45,11 @@ from utils.prompts import REASONER_SYSTEM_PROMPT
 from utils.trace_utils import (
     check_math_match_verify,
     draft_is_incomplete,
+    find_draft_open,
     has_meta_confusion,
     has_scratchpad_leak,
     measure_meta_talk,
+    verify_final_draft,
 )
 
 
@@ -289,7 +291,7 @@ def run_standard_rollouts(
                 "draft_aware_hits": 0,
                 "harness_hits": 0,
                 "math_on_draft": False,
-                "math_on_post": check_math_match_verify(post_clean, gt) if post_clean else False,
+                "math_on_post": check_math_match_verify(post_clean, gt, require_boxed=False) if post_clean else False,
                 "drafts": [],
                 "assistant_trace": trace,
             }
@@ -383,14 +385,11 @@ def run_vllm_rollouts(
                 end_cut = idx_draft_end + len("</draft>")
                 if chunk[end_cut : end_cut + 1] == "\n":
                     end_cut += 1
-                kept = chunk[:end_cut]
-                # Search across the full accumulated trace in case `<draft>` opened on an earlier turn.
-                full_with_kept = st["assistant_trace"] + kept
-                close_pos = full_with_kept.rfind("</draft>")
-                open_idx = full_with_kept.rfind("<draft>", 0, close_pos)
-                draft_content = full_with_kept[open_idx + len("<draft>") : close_pos].strip() if open_idx != -1 else ""
+                st["assistant_trace"] += chunk[:end_cut]
 
-                st["assistant_trace"] = full_with_kept
+                # A stray close stays in the trace but cannot reopen a draft from an earlier turn.
+                open_idx = find_draft_open(chunk, idx_draft_end)
+                draft_content = chunk[open_idx + len("<draft>") : idx_draft_end].strip() if open_idx != -1 else ""
                 if st["init_cot_tokens"] is None:
                     first_d = st["assistant_trace"].find("<draft>")
                     if first_d != -1:
@@ -479,7 +478,6 @@ def run_vllm_rollouts(
         gt = s["metadata"]["final_answer"]
         trace = st["assistant_trace"]
         drafts = st["drafts"]
-        final_draft = drafts[-1]["content"] if drafts else ""
         post_clean = strip_eos_tokens(st["post_think_text"])
         opened_think = trace.startswith("<think>")
         clean_done = opened_think and st["closed_think"] and post_clean == "<done/>"
@@ -519,8 +517,8 @@ def run_vllm_rollouts(
                 "has_meta_confusion": has_meta_confusion(think_only),
                 "draft_aware_hits": draft_aware,
                 "harness_hits": harness_hits,
-                "math_on_draft": check_math_match_verify(final_draft, gt) if final_draft else False,
-                "math_on_post": check_math_match_verify(post_clean, gt) if post_clean else False,
+                "math_on_draft": verify_final_draft(drafts, gt),
+                "math_on_post": check_math_match_verify(post_clean, gt, require_boxed=False) if post_clean else False,
                 "drafts": drafts,
                 "assistant_trace": trace,
             }

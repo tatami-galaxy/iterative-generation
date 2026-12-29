@@ -291,6 +291,13 @@ def clean_draft_output(raw: str) -> str:
     return text.strip()
 
 
+def find_draft_open(text: str, close_pos: int) -> int:
+    """Find the last opening tag before this close, or -1 if none follows the previous sync."""
+    sync = text.rfind("</file_sync>", 0, close_pos)
+    start = sync + len("</file_sync>") if sync != -1 else 0
+    return text.rfind("<draft>", start, close_pos)
+
+
 def extract_boxed(text: str) -> str | None:
     """Return the contents of the last balanced `\\boxed{...}` expression, if any."""
     idx = text.rfind(r"\boxed{")
@@ -308,13 +315,18 @@ def extract_boxed(text: str) -> str | None:
     return text[start : i - 1].strip() if depth == 0 else None
 
 
-def check_math_match_verify(response: str, ground_truth: str) -> bool:
-    """Check mathematical equivalence via `math_verify`, with word fallback for text labels (e.g. 'hyperbola')."""
+def check_math_match_verify(response: str, ground_truth: str, *, require_boxed: bool = True) -> bool:
+    """Grade the last box, optionally allowing full-text extraction if it does not match."""
+    boxed = extract_boxed(response)
+    if require_boxed and not boxed:
+        return False
+
     gt_str = ground_truth.strip()
     if re.fullmatch(r"[A-Za-z][A-Za-z\s-]{2,}", gt_str):
-        boxed = extract_boxed(response)
         if boxed and re.search(rf"\b{re.escape(gt_str)}\b", boxed, re.IGNORECASE):
             return True
+        if require_boxed:
+            return False
         tail = "\n".join(ln.strip() for ln in response.splitlines() if ln.strip())[-250:]
         return bool(re.search(rf"\b{re.escape(gt_str)}\b", tail, re.IGNORECASE))
 
@@ -326,12 +338,16 @@ def check_math_match_verify(response: str, ground_truth: str) -> bool:
         gt_wrapped = gt_str if (gt_str.startswith("$") or gt_str.startswith(r"\(")) else f"${gt_str}$"
         gold = mv_parse(gt_wrapped, extraction_config=extractors) or mv_parse(gt_str, extraction_config=extractors)
 
-        boxed = extract_boxed(response)
         if boxed is not None:
-            pred = mv_parse(f"${boxed}$", extraction_config=extractors)
+            # Inline math cannot span lines. Use display math for multiline draft answers.
+            multiline = require_boxed and "\n" in boxed
+            expression = rf"\[{boxed}\]" if multiline else f"${boxed}$"
+            pred = mv_parse(expression, extraction_config=extractors)
             if pred and mv_verify(gold, pred):
                 return True
 
+        if require_boxed:
+            return False
         pred_full = mv_parse(response, extraction_config=extractors)
         if gold and pred_full and mv_verify(gold, pred_full):
             return True
@@ -374,6 +390,21 @@ def measure_meta_talk(thoughts: str) -> tuple[int, int, list[str]]:
 def draft_is_incomplete(draft: str) -> bool:
     """Return True if a draft still contains `[TBD]`, `TODO`, or `[In progress]` placeholders."""
     return bool(INCOMPLETE_DRAFT_PATTERNS.search(draft))
+
+
+def verify_final_draft(drafts: list[dict[str, Any]], ground_truth: str) -> bool:
+    """Score only the last rollout draft, allowing full-text extraction when complete and unboxed."""
+    if not drafts:
+        return False
+    final = drafts[-1]["content"]
+    # Older malformed rollouts can contain a previous draft and its sync in this field.
+    if not final.strip() or STRAY_SYNC_TAG_RE.search(final):
+        return False
+    if r"\boxed" in final:
+        return check_math_match_verify(final, ground_truth)
+    if draft_is_incomplete(final):
+        return False
+    return check_math_match_verify(final, ground_truth, require_boxed=False)
 
 
 def has_plan_scaffolding(draft: str) -> bool:

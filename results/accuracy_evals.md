@@ -2,6 +2,8 @@
 
 Consolidated benchmark accuracy results across Stage-1 self-drafting checkpoints and standard-CoT baselines.
 
+These historical scores allowed full-text extraction from drafts. The current verifier requires a final draft with a nonempty `\boxed{...}` answer and grades only the last box.
+
 ## Evaluation Settings
 
 - **DeepMath `val500` @ 16k:** 500 held-out DeepMath-103K problems (`difficulty` in `[3.5, 5.5]`, `split_manifest.json` from `MiniCPM5-2B-SFT-500` for Qwen3.8 `[TBD]` runs; `*` denotes the run's own held-out `muse_open_v1` `val500` split with 0 train overlap), `max_total_tokens=16384`, `k=1`, `T=0.6`, `top_p=0.95`, `seed=42`.

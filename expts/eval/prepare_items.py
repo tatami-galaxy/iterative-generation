@@ -28,7 +28,7 @@ import re
 from typing import Any
 
 from utils.draft_faith.audit_faithfulness import SYNCED_DRAFT_END_RE, extract_transitions
-from utils.trace_utils import check_math_match_verify, draft_is_incomplete, extract_boxed
+from utils.trace_utils import check_math_match_verify, draft_is_incomplete, extract_boxed, find_draft_open
 
 
 DEFAULT_EVAL_DIR = (
@@ -119,8 +119,7 @@ def extract_full_prefixes(trace: dict[str, Any]) -> dict[int, str]:
     prefixes: dict[int, str] = {}
     for match in SYNCED_DRAFT_END_RE.finditer(raw):
         ver = int(match.group(1))
-        close_pos = match.start()
-        open_idx = raw.rfind("<draft>", 0, close_pos)
+        open_idx = find_draft_open(raw, match.start())
         if open_idx == -1:
             continue
         pref = raw[:open_idx]

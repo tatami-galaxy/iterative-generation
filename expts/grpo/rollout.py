@@ -19,6 +19,7 @@ from vllm import SamplingParams
 from expts.sft.data import render_generation_prompt
 from utils.trace_utils import (
     draft_is_incomplete,
+    find_draft_open,
     has_meta_confusion,
     has_scratchpad_leak,
     is_substantive_revision,
@@ -275,10 +276,10 @@ def make_stage1_rollout_func(
 
                     # Case 1: Model closed `</draft>` inside `<think>` -> overwrite response.txt & inject `<file_sync>`.
                     if idx_draft_end != -1 and (idx_think_end == -1 or idx_draft_end < idx_think_end):
-                        close_pos = st["trace_text"].rfind("</draft>")
-                        open_idx = st["trace_text"].rfind("<draft>", 0, close_pos)
+                        # Only this generation can contain a new draft since the last sync.
+                        open_idx = find_draft_open(chunk_decoded, idx_draft_end)
                         draft_content = (
-                            st["trace_text"][open_idx + len("<draft>") : close_pos].strip() if open_idx != -1 else ""
+                            chunk_decoded[open_idx + len("<draft>") : idx_draft_end].strip() if open_idx != -1 else ""
                         )
 
                         if st["init_cot_tokens"] is None:

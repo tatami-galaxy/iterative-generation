@@ -159,7 +159,7 @@ def parse_and_score_rollout(
 
     cot_tokens = len(tokenizer.encode(think_only, add_special_tokens=False)) if think_only else 0
     finished = (not hit_budget) and bool(post_clean)
-    math_pass = check_math_match_verify(post_clean, ground_truth) if post_clean else False
+    math_pass = check_math_match_verify(post_clean, ground_truth, require_boxed=False) if post_clean else False
 
     rec: dict[str, Any] = {
         "rollout_idx": rollout_idx,

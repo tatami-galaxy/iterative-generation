@@ -12,6 +12,7 @@ from typing import Any
 from datasets import Dataset
 from transformers import PreTrainedTokenizerBase
 
+from expts.sft_data.verify_sft_dataset import rejection_reason
 from .config import DataConfig
 
 # Matches environment-injected `<file_sync>` tags including their trailing newline.
@@ -287,6 +288,13 @@ def load_sft_datasets(
         split_seed=data_config.split_seed,
         split_manifest_path=data_config.split_manifest,
     )
+
+    # Count rejections against the source file so the count is stable on resume.
+    # Keep all val_ids for generation benchmarks even when the teacher target fails.
+    rejected_ids = {r["sample_id"] for r in records if rejection_reason(r) is not None}
+    train_recs = [r for r in train_recs if r["sample_id"] not in rejected_ids]
+    val_recs = [r for r in val_recs if r["sample_id"] not in rejected_ids]
+    manifest["train_ids"] = [r["sample_id"] for r in train_recs]
     if data_config.max_train_samples is not None:
         train_recs = train_recs[: data_config.max_train_samples]
 
@@ -315,6 +323,7 @@ def load_sft_datasets(
     metadata = {
         "data_path": str(data_path.resolve()),
         "total_records": len(records),
+        "excluded_by_verifier": len(rejected_ids),
         "val_size": data_config.val_size,
         "split_seed": data_config.split_seed,
         "use_system_prompt": data_config.use_system_prompt,

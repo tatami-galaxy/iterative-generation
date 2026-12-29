@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 from typing import Any, Callable
 
-from utils.trace_utils import check_math_match_verify
+from utils.trace_utils import check_math_match_verify, verify_final_draft
 
 
 def _median(vals: list[float | int]) -> float:
@@ -25,16 +25,15 @@ def score_single_rollout(
 ) -> tuple[float, bool, bool]:
     """Compute `(reward, math_on_draft, math_on_post)` under `draft_only` (A) or `draft_or_post` (B)."""
     drafts = meta["drafts"]
-    final_draft = drafts[-1]["content"] if drafts else ""
     post_clean = meta["post_clean"]
 
-    math_on_draft = check_math_match_verify(final_draft, ground_truth) if final_draft else False
-    math_on_post = check_math_match_verify(post_clean, ground_truth) if post_clean else False
+    math_on_draft = verify_final_draft(drafts, ground_truth)
+    math_on_post = check_math_match_verify(post_clean, ground_truth, require_boxed=False) if post_clean else False
 
     if reward_mode == "draft_only":
         reward = 1.0 if math_on_draft else 0.0
     elif reward_mode == "draft_or_post":
-        passed = math_on_draft if final_draft else math_on_post
+        passed = math_on_draft if drafts else math_on_post
         reward = 1.0 if passed else 0.0
     else:
         raise ValueError(f"Unknown reward_mode: {reward_mode!r}")

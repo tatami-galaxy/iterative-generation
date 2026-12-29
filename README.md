@@ -10,7 +10,7 @@ Exploring how to train small LLMs to construct a response iteratively as a mutab
 The motivations can be manyfold depending on how we implement this.
 
 - **Free form CoT:** This applies to the self draft mechanism. This might allow the CoT to be as free-form as needed while progressively building and revising `response.txt`.
-- **Semantic CoT:** If we have drafter that is trained to draft faithfully given the previous draft and the following CoT, then it might force the model to produce semantically meaningful CoT.
+- **Semantic CoT:** If we have drafter that is trained to draft faithfully given the previous draft and the following CoT, then it might force the model to produce semantically meaningful CoT. 
 - **Cleaner RL credit assignment:** Credit assignment on the drafts `D_1 → D_2 → ... → D_T` might be easier than grading long, messy CoTs directly. For the separate drafter setup, we could model the drafts as states and the intermediate CoTs as actions. The drafter is then in charge of environment transitions.
 - **Live output constraints:** `response.txt` is always visible to the user providing greater interpretability of the reasoning process. We could also apply arbitrary verifiable constraints (word limits, formatting, linters, tests, structural checks) to `response.txt` during generation (and potentially training) so the model can iteratively converge on them.
 
@@ -23,7 +23,19 @@ We start with `self draft` and full-draft overwrites to test whether small model
 ### Stage 1 — Append-Only CoT + Synced Full-Draft Overwrites
 - **Behavior:** The model alternates short `<think>` blocks and `<draft> D_t </draft>` updates in an append-only stream until emitting `<done/>`. Each `D_t` overwrites `response.txt` (optionally returning live deterministic constraint diagnostics).
 - **Context:** Full history preserved (`Prompt`, all prior `CoT_k` and `D_k`).
-- **Goal:** Establish a lossless baseline for small models — verify whether they learn progressive drafting (outline/partial draft → expand/revise) and live constraint satisfaction, and measure whether superseded drafts cause version-copying interference.
+- **Goal:** Establish a baseline for small models — verify whether they learn progressive drafting (outline/partial draft → expand/revise) and live constraint satisfaction, and measure whether superseded drafts cause version-copying interference.
+
+**Math scoring.** Interleaved evaluation and RL rewards grade only the last synced draft. If it contains `\boxed{...}`, the last box determines the score. An unboxed draft uses standard answer extraction unless it contains an incomplete marker such as `TBD`, `TODO`, or `[In progress]`. SFT targets still require a correct boxed answer. The historical results below used unrestricted full-text fallback.
+
+**Rechecked SFT data.** The SFT loader now rechecks DeepMath targets after splitting. It excludes failures from training and validation loss while preserving all held-out question IDs for generation. Counts below precede token-length filtering. The prompt-free Qwen set is a subset of the full Qwen set.
+
+| Teacher data | Original | No valid box | Box failed verification | Kept | Kept train | Kept validation targets |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Qwen | 10,643 | 704 | 37 | 9,902 | 9,440 | 462 |
+| Qwen prompt-free | 5,552 | 275 | 26 | 5,251 | 5,009 | 242 |
+| Muse prompt-free | 9,717 | 301 | 9 | 9,407 | 8,929 | 478 |
+
+Run `python -m expts.sft_data.verify_sft_dataset --input FILE --split-manifest MANIFEST` to export verified rows and per-ID rejection reports under `boxed/` beside the source file. For SFT on a subset or export, pass the original `--split_manifest` recorded in its report to avoid reshuffling held-out questions into training. For generation on all 500 questions, use the original full Qwen or Muse file with its matching manifest.
 
 #### SFT Cold-Start (`MiniCPM5-2B-SFT`, DeepMath-103K)
 Full-parameter SFT (`expts/sft/`) on audited, `math_verify`-verified `Qwen/Qwen3.8-27B` traces (`10,143` train with reasoner system prompt; `5,293` train after dropping prompt/environment references for prompt-free raw-question SFT), masking loss on prompt and `<file_sync>` spans. Evaluated on the same 500 held-out problems (`T=0.6`, `top_p=0.95`, `seed=42`):

@@ -39,7 +39,7 @@ from openai import OpenAI
 from transformers import AutoTokenizer
 
 from ..prompts import build_chat_prompt
-from ..trace_utils import snap_to_boundary
+from ..trace_utils import find_draft_open, snap_to_boundary
 
 
 AUDIT_SYSTEM_PROMPT = """\
@@ -133,9 +133,8 @@ def _clean_eval_cot_chunk(raw_chunk: str) -> str:
 def _extract_eval_transitions(trace: dict[str, Any], grounding_mode: str) -> list[TransitionItem]:
     """Extract per-draft transitions from a student `eval_traces.jsonl` record (no `segments` field).
 
-    Anchors on each `</draft>...<file_sync>` pair and uses `rfind("<draft>")` to mirror
-    `expts/sft/eval.py`'s exact draft extraction (handling stray `<draft>` tokens inside CoT
-    and `max_drafts` truncation).
+    Match each synced close to the last opening tag since the previous sync.
+    Historical traces can contain a sync even when the model emitted only a closing tag.
     """
     assistant_trace = trace.get("assistant_trace", "")
     drafts = trace.get("drafts", [])
@@ -153,10 +152,9 @@ def _extract_eval_transitions(trace: dict[str, Any], grounding_mode: str) -> lis
     for idx, match in enumerate(SYNCED_DRAFT_END_RE.finditer(assistant_trace)):
         ver = int(match.group(1))
         close_pos = match.start()
-        open_idx = assistant_trace.rfind("<draft>", cursor, close_pos)
+        open_idx = find_draft_open(assistant_trace, close_pos)
         if open_idx == -1:
-            open_idx = assistant_trace.rfind("<draft>", 0, close_pos)
-        if open_idx == -1:
+            cursor = match.end()
             continue
 
         cot_chunk = _clean_eval_cot_chunk(assistant_trace[cursor:open_idx])
