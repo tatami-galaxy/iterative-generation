@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from functools import cached_property
+import os
 from pathlib import Path
 
+import torch
 from transformers import HfArgumentParser
 from transformers.trainer_utils import SchedulerType
 from trl import GRPOConfig
@@ -67,6 +70,22 @@ class PPOConfig(GRPOConfig):
     critic_max_grad_norm: float = 10.0
     critic_warmup_steps: int = 0
     whiten_advantages: bool = True
+    # Optional separate device for the critic (e.g. "cuda:1"). Auto-selects "cuda:1"
+    # when launched as a single process with 2 visible GPUs (Actor + vLLM stay on cuda:0).
+    critic_device: str | None = None
+
+    @cached_property
+    def _setup_devices(self) -> torch.device:
+        device = super()._setup_devices
+        # Single-process 2-GPU PPO splits Actor+vLLM (cuda:0) and Critic (critic_device), never DataParallel.
+        if (
+            self.distributed_state is not None
+            and self.distributed_state.num_processes == 1
+            and self._n_gpu > 1
+            and self.critic_device is not None
+        ):
+            self._n_gpu = 1
+        return device
 
     def __post_init__(self) -> None:
         self.beta = 0.0
@@ -90,6 +109,27 @@ class PPOConfig(GRPOConfig):
         ):
             raise ValueError("Server-mode PPO can corrupt bitsandbytes optimizers; use adamw_torch_fused or adafactor.")
 
+        # Auto-place critic on cuda:1 when launched as a single process with 2 visible CUDA devices.
+        env_world_size = int(os.environ.get("WORLD_SIZE", "1"))
+        if (
+            self.critic_device is None
+            and env_world_size == 1
+            and self.local_rank == -1
+            and torch.cuda.is_available()
+            and torch.cuda.device_count() == 2
+        ):
+            self.critic_device = "cuda:1"
+
+        if self.critic_device is not None:
+            cdev = torch.device(self.critic_device)
+            if cdev.type == "cuda":
+                idx = 0 if cdev.index is None else cdev.index
+                if not torch.cuda.is_available() or idx >= torch.cuda.device_count():
+                    raise ValueError(
+                        f"critic_device={self.critic_device!r} is unavailable "
+                        f"(visible CUDA devices: {torch.cuda.device_count()})."
+                    )
+
         # GRPOConfig rejects num_generations=1 even though PPO does not need within-prompt baselines.
         # Preserve all other GRPOConfig validation; this workaround requires an even generation batch size.
         requested = self.num_generations
@@ -106,7 +146,9 @@ class PPOConfig(GRPOConfig):
             self.num_generations = requested
 
         if self.world_size != 1 or self.n_gpu > 1:
-            raise ValueError("PPO currently requires one training process and one visible training GPU.")
+            raise ValueError(
+                "PPO currently requires one training process (1 GPU, or 2 GPUs with critic on cuda:1 via --critic_device)."
+            )
 
 
 def parse_config(
@@ -151,6 +193,8 @@ def parse_config(
     args.model_init_kwargs = {
         "dtype": "bfloat16" if args.bf16 else "float32",
         "attn_implementation": "sdpa",
+        # Prevent TRL's `create_model_from_path` from defaulting to `device_map="auto"` when 2 GPUs are visible.
+        **({"device_map": None} if args.critic_device is not None else {}),
         **(args.model_init_kwargs or {}),
     }
     return run, data, rollout, args

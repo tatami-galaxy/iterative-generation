@@ -9,6 +9,7 @@ advantages, whitening, and value loss strictly over model-generated tokens (`act
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 
@@ -107,7 +108,7 @@ def _trim_padding(batch: dict[str, Any]) -> dict[str, Any]:
 
 
 class PPOTrainer(GRPOTrainer):
-    """Single-GPU PPO trainer extending TRL's `GRPOTrainer` with a separate critic."""
+    """Single-process PPO trainer extending TRL's `GRPOTrainer` with a separate critic (1 or 2 GPUs)."""
 
     def __init__(self, *args: Any, value_model: torch.nn.Module, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
@@ -115,7 +116,11 @@ class PPOTrainer(GRPOTrainer):
             raise ValueError("The separate PPO critic currently supports one training process.")
 
         # Keep the critic outside `self.model` so vLLM weight syncs receive policy weights only.
-        self.value_model = value_model.to(self.accelerator.device)
+        # On 2 visible GPUs, `critic_device` defaults to `cuda:1` while Actor + vLLM remain on `cuda:0`.
+        self.critic_device = (
+            torch.device(self.args.critic_device) if self.args.critic_device else self.accelerator.device
+        )
+        self.value_model = value_model.to(self.critic_device)
         self.value_model.train()
         if self.args.disable_dropout:
             disable_dropout_in_model(self.value_model)
@@ -183,7 +188,8 @@ class PPOTrainer(GRPOTrainer):
         completion_length: int,
     ) -> torch.Tensor:
         backbone = getattr(self.value_model, self.value_model.base_model_prefix)
-        with self.accelerator.autocast():
+        device_ctx = torch.cuda.device(self.critic_device) if self.critic_device.type == "cuda" else nullcontext()
+        with device_ctx, self.accelerator.autocast():
             hidden = backbone(
                 input_ids=input_ids,
                 attention_mask=attention_mask,
@@ -196,9 +202,11 @@ class PPOTrainer(GRPOTrainer):
 
     def _values(self, batch: dict[str, Any]) -> torch.Tensor:
         # Keep full `completion_mask` in attention so the critic reads `<file_sync>` spans in context.
-        input_ids = torch.cat([batch["prompt_ids"], batch["completion_ids"]], dim=1)
-        attention_mask = torch.cat([batch["prompt_mask"], batch["completion_mask"]], dim=1)
-        return self._get_per_token_values(input_ids, attention_mask, batch["completion_ids"].shape[1])
+        actor_device = batch["prompt_ids"].device
+        input_ids = torch.cat([batch["prompt_ids"], batch["completion_ids"]], dim=1).to(self.critic_device)
+        attention_mask = torch.cat([batch["prompt_mask"], batch["completion_mask"]], dim=1).to(self.critic_device)
+        values = self._get_per_token_values(input_ids, attention_mask, batch["completion_ids"].shape[1])
+        return values.to(actor_device)
 
     def _calculate_rewards(self, inputs, prompts, completions, completion_ids_list):
         rewards = super()._calculate_rewards(inputs, prompts, completions, completion_ids_list)

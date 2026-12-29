@@ -11,7 +11,8 @@ High-level workflow (see `main()`):
 4. Save `run_config.json`, `rl_dataset_manifest.json`, `split_manifest.json`, periodic checkpoints
    (with `value_model.pt`), periodic `eval_rollouts/`, and policy+tokenizer to `final/`.
 
-Commands (run from repository root on 1 free GPU, e.g. GPU 2 or GPU 3):
+Commands (run from repository root on 1 free GPU, or 2 GPUs for larger models like 4B where
+Actor + vLLM run on GPU 0 and the separate Critic auto-places on GPU 1):
 
 1. Option A (`draft_only`: score final synced response.txt only) on SFT-500:
     CUDA_VISIBLE_DEVICES=2 uv run python -m expts.ppo.train \
@@ -33,6 +34,17 @@ Commands (run from repository root on 1 free GPU, e.g. GPU 2 or GPU 3):
         --reward_mode draft_only \
         --use_system_prompt false \
         --run_name MiniCPM5-2B-PPO-nosys-draft_only
+
+4. 2-GPU split placement for 4B models (Actor + vLLM on first GPU, Critic on second GPU):
+    CUDA_VISIBLE_DEVICES=1,2 uv run python -m expts.ppo.train \
+        --model_name /data/ujan/iterative-generation/runs/sft/Qwen3-4B-muse-open-no-sysprompt-kahan/final \
+        --split_manifest /data/ujan/iterative-generation/runs/sft/Qwen3-4B-muse-open-no-sysprompt-kahan/split_manifest.json \
+        --val_data_path /data/ujan/iterative-generation/data/deepmath_20k_muse_open_v1/sft_filtered_no_prompt_refs.jsonl \
+        --exclude_sft_traces /data/ujan/iterative-generation/data/deepmath_20k_muse_open_v1/traces.jsonl \
+        --vllm_gpu_memory_utilization 0.25 \
+        --reward_mode draft_only \
+        --use_system_prompt false \
+        --run_name Qwen3-4B-muse-open-PPO-nosys-draft_only-kahan
 """
 
 from __future__ import annotations
