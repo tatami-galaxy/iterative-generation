@@ -25,77 +25,11 @@ We start with `self draft` and full-draft overwrites to test whether small model
 - **Context:** Full history preserved (`Prompt`, all prior `CoT_k` and `D_k`).
 - **Goal:** Establish a baseline for small models — verify whether they learn progressive drafting (outline/partial draft → expand/revise) and live constraint satisfaction, and measure whether superseded drafts cause version-copying interference.
 
-**Math scoring.** Interleaved evaluation and RL rewards grade only the last synced draft, and standard evaluation grades the post-`</think>` response. If the graded text contains `\boxed{...}`, the last box determines the score. Unboxed text uses standard answer extraction unless an interleaved draft contains an incomplete marker such as `TBD`, `TODO`, or `[In progress]`. SFT targets still require a correct boxed answer. The historical results below used unrestricted full-text fallback.
+`MiniCPM5-2B-SFT-Drafting` is the current model we are working with after SFT-ing on Qwen3.8-27B draft interleaved traces and then PPO-ed with outcome rewards on Deepmath.
 
-**Rechecked SFT data.** The SFT loader now rechecks DeepMath targets after splitting. It excludes failures from training and validation loss while preserving all held-out question IDs for generation. Counts below precede token-length filtering. The prompt-free Qwen set is a subset of the full Qwen set.
 
-| Teacher data | Original | No valid box | Box failed verification | Kept | Kept train | Kept validation targets |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Qwen | 10,643 | 704 | 37 | 9,902 | 9,440 | 462 |
-| Qwen prompt-free | 5,552 | 275 | 26 | 5,251 | 5,009 | 242 |
-| Muse prompt-free | 9,717 | 301 | 9 | 9,407 | 8,929 | 478 |
 
-Run `python -m expts.sft_data.verify_sft_dataset --input FILE --split-manifest MANIFEST` to export verified rows and per-ID rejection reports under `boxed/` beside the source file. For SFT on a subset or export, pass the original `--split_manifest` recorded in its report to avoid reshuffling held-out questions into training. For generation on all 500 questions, use the original full Qwen or Muse file with its matching manifest.
-
-#### SFT Cold-Start (`MiniCPM5-2B-SFT`, DeepMath-103K)
-Full-parameter SFT (`expts/sft/`) on audited, `math_verify`-verified `Qwen/Qwen3.8-27B` traces (`10,143` train with reasoner system prompt; `5,293` train after dropping prompt/environment references for prompt-free raw-question SFT), masking loss on prompt and `<file_sync>` spans. Evaluated on the same 500 held-out problems (`T=0.6`, `top_p=0.95`, `seed=42`):
-
-| Model (Eval Mode) | PASS @ 8k | PASS @ 16k | PASS \| Finish (16k) | Hit Budget (16k) | Any / Multi Draft (16k) | Faithful Trace / Trans (16k) |
-| :--- | ---: | ---: | ---: | ---: | :---: | :---: |
-| Untouched Base (`standard`, raw Q) | 71.8% | **80.6%** | 89.6% | 10.0% | 0% / 0% | — |
-| `SFT-500` (`interleaved`, sysprompt) | 51.0% | **58.0%** | 75.1% | 27.2% | 98.2% / 83.0% | 75.8% / 87.0% |
-| `SFT-1k` (`interleaved`, sysprompt) | 54.8% | **57.0%** | 73.3% | 27.2% | 99.4% / 88.6% | 75.7% / 87.7% |
-| `SFT-no-sysprompt` (500 steps, raw Q) | 55.4% | **58.6%** | 75.4% | 26.6% | 95.6% / 76.4% | 71.3% / 83.5% |
-
-- **Native drafting works:** Prompting untouched `MiniCPM5-2B-SFT` yields 0% valid interleaved traces; after prompt-free SFT, it drafts by default on `95.6%` of raw questions (`76.4%` multi-draft, `0.0%` hallucinated `<file_sync>`, `1.0%` prompt-ref meta-talk vs `40.4%` with system prompt).
-- **SFT plateaus ~22 pts below base:** All three SFT runs converge to `57.0–58.6%` at 16k (`-22.0` to `-23.6` pts vs base); doubling steps (`500` → `1k`) or budget (`8k` → `16k`) does not close the gap.
-- **Preserving standard behavior** : When SFT-500 is evaluated in standard (non-drafting) mode at 8k, it still scores 73.8% (vs. 71.8% untouched base at 8k) — so **SFT didn't destroy base math ability**; the drop is specific to the interleaved rollout distribution.
-- **Draft faithfulness baseline (`Qwen/Qwen3.8-27B` audit, cumulative CoT):** Across drafted 16k rollouts, trace-level faithfulness is `71.3–75.8%` (`83.5–87.7%` transition-level; `86.2–87.9%` on the final draft, vs. `96.5%` on teacher data). Re-audit after RL to check whether outcome RL improves or erodes draft-CoT faithfulness *(untrained `MiniCPM5-2B-SFT` is too noisy as a judge: `κ = 0.20`, `F1 = 0.31` vs. Qwen)*.
-- **Bottleneck for RL:** Relative to base at 16k, SFT has 2.7× more budget timeouts (`26.6–27.2%` vs `10.0%`) and lower accuracy when finishing cleanly (`73.3–75.4%` vs `89.6%`), primarily from reasoning degradation under the shifted CoT/drafting distribution rather than formatting errors. **`SFT-no-sysprompt` is the cleanest cold-start for Stage-1 RL**.
-
-#### Draft vs. Raw CoT Legibility 
-Tested whether a 2B model parses its current reasoning state more accurately from synced drafts than from raw CoT prefixes via structured JSON State Card extraction (std_cot : Untouched MiniCPM5-2B-SFT in standard mode) :
-
-| Reader | `sft_draft` Acc (Maj Err) | `std_cot` Acc (Maj Err) | `std_cot >=3000w` Acc | 
-| :--- | :---: | :---: | ---: | 
-| Untouched `MiniCPM5-2B-SFT` | **81.9%** (5.0%) | **66.0%** (15.8%) | 42.5% |
-| `SFT-500` (self-reader) | **83.7%** (5.3%) | **57.7%** (26.1%) | 17.5% |
-| `Qwen/Qwen3.8-27B` | **96.2%** (0.8%) | **97.2%** (0.8%) | 90.0% |
-
-- **Small-model length cliff:** `Qwen/Qwen3.8-27B` parses both drafts and raw CoTs near ceiling, whereas untouched `MiniCPM5-2B-SFT` drops sharply on `std_cot` past `1500w` (`71.9–76.2%` at `200–1499w` → `57.5%` at `1500–2999w` → `42.5%` at `>=3000w` and `37.5%` on `hit_budget` loops), while staying flat on `sft_draft` (`~80–84%`, `4–5%` major error).
-- **SFT long-context degradation:** `SFT-500` reads short drafts (`83.7%`) and `<500w` `std_cot` (`80.0–87.7%`) slightly better than untouched base with `<1%` `<draft>` leakage, but degrades steeply on `>=500w` `std_cot` (`60.4%` → `40.0%` → `17.5%`), frequently ignoring everything past the opening ~150 words. `sft_draft` vs. `std_cot` is the clean comparison.
-
-#### Draft vs. Raw CoT Continuation Utility
-Tested whether untouched `MiniCPM5-2B-SFT` solves held-out problems more accurately when continuing (`expts/eval/`, user-prompt handoff, `k=4`, `16k` new tok, `T=0.6`, `top_p=0.95`) from a faithful intermediate draft (`D_v`) vs. its preceding cumulative raw CoT (`C_{<=v}`), full interleaved prefix (`v2+`), or from scratch (`NoPrefix`), excluding final drafts and post-`v1` draft-ref transitions:
-
-| Trace Source (Faithful Pairs) | `Draft` | `CoT` (`Δ D−C`) | `FullPref` (`v2+`) | `NoPref` | `v4+` (`D / C / NP`) | HitBudg (`D / C`) |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| `SFT-no-sysprompt` (`n=659`) | **73.0%** | 66.2% (**+6.9**) | 54.7% *(D +10.8)* | 73.3% | **57.7%** / 42.3% / 58.0% | 10.9% / 17.2% |
-| `Qwen/Qwen3.8-27B` (`n=896`) | **80.3%** | 75.6% (**+4.7**) | 71.9% *(D +5.2)* | 76.6% | **75.4%** / 54.0% / 65.9% | 8.3% / 11.9% |
-
-- **Gains grow with depth/length and hold on clean teacher CoTs:** Even on short, 100%-passing Qwen 27B CoTs (`mean 248w`), `Draft` beats `CoT` (`+4.7` overall; `+19.4` at `500–1499w`; `+21.4` at `v4+`), `FullPref` (`+5.2` overall; `+12.7` at `v4+`), and `NoPref` (`+3.7` overall, `-23%` gen tok; `+9.5` at `v4+`), driven largely by slashing 16k timeouts (`8.3%` vs `11.9%`; `15.1%` vs `32.1%` at `v4+`) *(caveat: user-prompt framing and Qwen's terse CoT style may penalize cross-model raw CoT)*.
-- **Good-vs-bad prefix split & Stage-2/3 signal:** On `SFT-no-sysprompt`, `Draft` ties `NoPref` overall because gains on good traces (`orig_pass`: `87.4%` vs `83.8%`, `-1.6k` gen tok) are offset by anchoring on flawed traces (`orig_fail_done`: `64.8%` vs `73.7%`), while still outperforming `CoT` even on unfaithful transitions (`67.4%` vs `56.5%`, where CoTs are 2× longer). Crucially, append-only `FullPref` degrades even untouched `MiniCPM5-2B-SFT` to `54.7%` (`28.7%` timeouts), directly motivating Stage 2/3 context pruning onto `D_t`.
-
-#### Stage-1 Outcome RL (GRPO & PPO)
-Trained 9 Stage-1 outcome-only RL runs (`expts/grpo/`, `expts/ppo/`; `500` steps, `8k` rollouts, `T=1.0`, `lr=1e-6`, `beta=0.0`, pure `math_verify` rewards `draft_only` / `draft_or_post`) from the three SFT checkpoints, evaluated on the same 500 held-out problems (`T=0.6`, `top_p=0.95`, `seed=42`):
-
-| Model (SFT Init) | PASS @ 8k | PASS @ 16k (`Δ vs SFT`) | PASS \| Finish (16k) | Hit Budget (16k) | Any / Multi Draft (16k) | Faithful Trace / Trans (16k) |
-| :--- | ---: | :---: | ---: | ---: | :---: | :---: |
-| `GRPO-sft500-draft_only` (`SFT-500`) | 55.2% | 60.6% (`+2.6`) | 76.7% | 27.6% | 99.6% / 86.0% | — |
-| `GRPO-sft500-draft_or_post` (`SFT-500`) | 55.8% | 58.2% (`+0.2`) | 77.5% | 30.4% | 99.6% / 84.4% | — |
-| `PPO-sft500-draft_only` (`SFT-500`) | 53.6% | 58.4% (`+0.4`) | 76.2% | 26.2% | 97.8% / 82.6% | — |
-| `PPO-sft500-draft_only-no-mask` (`SFT-500`) | 55.2% | 58.2% (`+0.2`) | 77.7% | 28.6% | 98.6% / 80.4% | — |
-| `PPO-sft500-draft_or_post` (`SFT-500`) | 54.4% | 58.0% (`0.0`) | 78.2% | 29.0% | 97.8% / 81.2% | — |
-| `GRPO-sft1k-draft_only` (`SFT-1k`) | 56.4% | 60.6% (`+3.6`) | 76.6% | 27.0% | 99.8% / 90.8% | — |
-| **`PPO-sft1k-draft_only`** (`SFT-1k`) | **60.8%** | **64.6% (`+7.6`, `p=0.002`)** | **80.4%** | **22.2%** | 99.4% / 88.8% | **76.5% / 87.2%** |
-| `GRPO-nosys-draft_only` (`SFT-no-sysprompt`) | 52.4% | 54.8% (`-3.8`) | 73.2% | 29.6% | 96.6% / 77.8% | — |
-| `PPO-nosys-draft_only` (`SFT-no-sysprompt`) | 53.6% | 58.2% (`-0.4`) | 75.8% | 29.0% | 97.8% / 79.6% | — |
-
-- **No drafting collapse (even under `draft_or_post`):** Multi-draft rates (`77.8–90.8%`), median pre-`v1` CoT (`232–242` tok sys / `324–328` nosys), substantive revisions (`95.1–98.0%`), and hygiene stayed intact across all 9 runs (`math_pass_on_post <= 0.2%`). Caveat: `lr=1e-6` over 500 steps moved policies modestly, so non-collapse may not hold under stronger RL.
-- **Accuracy mostly flat; still far behind base:** Only `PPO-sft1k-draft_only` gained significantly (`+6.0` @ 8k, `+7.6` @ 16k, McNemar `p=0.002`), while still trailing untouched base by `-16.0` pts (`64.6%` vs `80.6%`). The other 8 runs were statistically flat or slightly negative at 16k (`p >= 0.16`). In training logs (`T=1.0`), unmasked GRPO and `PPO-no-mask` (`mask_truncated_completions=False`) drifted down in reward and up in entropy/timeouts, whereas masked PPO trended up cleanly.
-- **Faithfulness preserved on `PPO-sft1k-draft_only`:** Re-auditing with `Qwen/Qwen3.8-27B` (`16k`, cumulative CoT) gives `76.5%` trace / `87.2%` transition / `88.1%` final-draft faithfulness (vs `75.7% / 87.7% / 87.9%` for `SFT-1k`; `Faithful-PASS` rose `+5.0` pts from `46.2%` to `51.2%`), confirming the gain did not come from solve-ahead gaming.
-
-### Stage 2 — Collapse Superseded Drafts (CoT Untouched)
+### Stage 2 — Collapse Superseded Drafts
 - **Behavior:** Same interleaved `<think>` / `<draft>` loop, but once `D_{t+1}` is written, the body of `D_t` in context is replaced with a short stub (e.g., `<draft_t superseded/>`), leaving only the active `response.txt` in full while keeping prior CoT intact.
 - **Goal:** Reduce draft tokens and version interference without triggering reasoning amnesia or oscillation.
 

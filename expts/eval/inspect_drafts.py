@@ -17,7 +17,7 @@ from utils.trace_utils import find_draft_open
 
 DEFAULT_MODEL = (
     "/data/ujan/iterative-generation/runs/ppo/"
-    "MiniCPM5-2B-SFT-kahan-PPO-nosys-draft_only-kahan/final"
+    "MiniCPM5-2B-SFT-Drafting/final"
 )
 REPORT = Path(__file__).resolve().parents[2] / "outputs" / "deepmath_drafts.md"
 
