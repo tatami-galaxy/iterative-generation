@@ -73,3 +73,18 @@ class DraftVerifierTests(unittest.TestCase):
         meta = {"drafts": [], "post_clean": "$4$"}
         self.assertEqual(score_single_rollout(meta, "4", "draft_only"), (0.0, False, True))
         self.assertEqual(score_single_rollout(meta, "4", "draft_or_post"), (1.0, False, True))
+
+    def test_standard_mode_box_is_authoritative(self):
+        # Standard mode (`require_boxed=False`) allows unboxed extraction, but a box overrides prose.
+        self.assertTrue(check_math_match_verify("Final answer: 4", "4", require_boxed=False))
+        for bad in (r"\boxed{5} (earlier got 4)", r"\boxed{} (answer 4)", r"\boxed{ (answer 4)"):
+            with self.subTest(bad=bad):
+                self.assertFalse(check_math_match_verify(bad, "4", require_boxed=False))
+        self.assertFalse(check_math_match_verify(r"Not a hyperbola. \boxed{ellipse}", "hyperbola", require_boxed=False))
+        multiline = r"""\boxed{\begin{pmatrix}
+1 & 2\\
+-3 & -5
+\end{pmatrix}}"""
+        self.assertTrue(
+            check_math_match_verify(multiline, r"\begin{pmatrix} 1 & 2 \\ -3 & -5 \end{pmatrix}", require_boxed=False)
+        )

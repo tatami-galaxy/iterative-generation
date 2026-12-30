@@ -25,7 +25,7 @@ We start with `self draft` and full-draft overwrites to test whether small model
 - **Context:** Full history preserved (`Prompt`, all prior `CoT_k` and `D_k`).
 - **Goal:** Establish a baseline for small models — verify whether they learn progressive drafting (outline/partial draft → expand/revise) and live constraint satisfaction, and measure whether superseded drafts cause version-copying interference.
 
-**Math scoring.** Interleaved evaluation and RL rewards grade only the last synced draft. If it contains `\boxed{...}`, the last box determines the score. An unboxed draft uses standard answer extraction unless it contains an incomplete marker such as `TBD`, `TODO`, or `[In progress]`. SFT targets still require a correct boxed answer. The historical results below used unrestricted full-text fallback.
+**Math scoring.** Interleaved evaluation and RL rewards grade only the last synced draft, and standard evaluation grades the post-`</think>` response. If the graded text contains `\boxed{...}`, the last box determines the score. Unboxed text uses standard answer extraction unless an interleaved draft contains an incomplete marker such as `TBD`, `TODO`, or `[In progress]`. SFT targets still require a correct boxed answer. The historical results below used unrestricted full-text fallback.
 
 **Rechecked SFT data.** The SFT loader now rechecks DeepMath targets after splitting. It excludes failures from training and validation loss while preserving all held-out question IDs for generation. Counts below precede token-length filtering. The prompt-free Qwen set is a subset of the full Qwen set.
 

@@ -316,16 +316,17 @@ def extract_boxed(text: str) -> str | None:
 
 
 def check_math_match_verify(response: str, ground_truth: str, *, require_boxed: bool = True) -> bool:
-    """Grade the last box, optionally allowing full-text extraction if it does not match."""
+    """Grade the last box when present; otherwise optionally allow full-text extraction."""
+    has_box = r"\boxed" in response
     boxed = extract_boxed(response)
-    if require_boxed and not boxed:
+    if (require_boxed or has_box) and not boxed:
         return False
 
     gt_str = ground_truth.strip()
     if re.fullmatch(r"[A-Za-z][A-Za-z\s-]{2,}", gt_str):
         if boxed and re.search(rf"\b{re.escape(gt_str)}\b", boxed, re.IGNORECASE):
             return True
-        if require_boxed:
+        if require_boxed or has_box:
             return False
         tail = "\n".join(ln.strip() for ln in response.splitlines() if ln.strip())[-250:]
         return bool(re.search(rf"\b{re.escape(gt_str)}\b", tail, re.IGNORECASE))
@@ -339,12 +340,10 @@ def check_math_match_verify(response: str, ground_truth: str, *, require_boxed: 
         gold = mv_parse(gt_wrapped, extraction_config=extractors) or mv_parse(gt_str, extraction_config=extractors)
 
         if boxed is not None:
-            # Inline math cannot span lines. Use display math for multiline draft answers.
-            multiline = require_boxed and "\n" in boxed
-            expression = rf"\[{boxed}\]" if multiline else f"${boxed}$"
+            # Inline math cannot span lines. Use display math for multiline boxed answers.
+            expression = rf"\[{boxed}\]" if "\n" in boxed else f"${boxed}$"
             pred = mv_parse(expression, extraction_config=extractors)
-            if pred and mv_verify(gold, pred):
-                return True
+            return bool(gold and pred and mv_verify(gold, pred))
 
         if require_boxed:
             return False
@@ -400,9 +399,7 @@ def verify_final_draft(drafts: list[dict[str, Any]], ground_truth: str) -> bool:
     # Older malformed rollouts can contain a previous draft and its sync in this field.
     if not final.strip() or STRAY_SYNC_TAG_RE.search(final):
         return False
-    if r"\boxed" in final:
-        return check_math_match_verify(final, ground_truth)
-    if draft_is_incomplete(final):
+    if r"\boxed" not in final and draft_is_incomplete(final):
         return False
     return check_math_match_verify(final, ground_truth, require_boxed=False)
 
