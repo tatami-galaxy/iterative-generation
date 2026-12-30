@@ -711,13 +711,11 @@ def parse_args() -> EvalConfig:
     return resolve_paths(EvalConfig(**vars(ns)))
 
 
-def main() -> None:
-    """Load benchmark samples and vLLM engine, run rollouts, and save summary + report."""
-    cfg = parse_args()
-    out_dir = Path(cfg.out_dir)
-    out_dir.mkdir(parents=True, exist_ok=True)
-
+def evaluate(cfg: EvalConfig) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Run the benchmark and return its summary and complete rollouts without writing files."""
     samples = load_samples(cfg)
+    if not samples:
+        raise ValueError(f"No {cfg.benchmark} samples found for evaluation.")
     src_desc = cfg.split_manifest if cfg.benchmark == "deepmath" else BENCHMARK_DATASETS[cfg.benchmark][0]
     print(
         f"Loaded {len(samples)} {cfg.benchmark} problems x k={cfg.k} ({len(samples) * cfg.k} rollouts) "
@@ -743,7 +741,15 @@ def main() -> None:
         records = run_vllm_rollouts(llm, tokenizer, samples, cfg)
     wall_sec = time.time() - t0
 
-    summary = summarize_results(records, cfg, wall_sec)
+    return summarize_results(records, cfg, wall_sec), records
+
+
+def main() -> None:
+    """Evaluate a checkpoint and save the full benchmark artifacts."""
+    cfg = parse_args()
+    out_dir = Path(cfg.out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    summary, records = evaluate(cfg)
     (out_dir / "eval_summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
     with (out_dir / "eval_traces.jsonl").open("w", encoding="utf-8") as fout:
         for r in records:
